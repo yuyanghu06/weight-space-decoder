@@ -38,3 +38,5 @@ test_desktop_catalog.py checks the original and expanded training IDs and their 
 The desktop tests check the 450-action app run, the unchanged benchmark, safe saved-file checks and separate outputs. The trainer tests check early stopping and the 3,600-epoch limit.
 
 The `test_multilayer*` suite covers specialist screening, retries, direct weight-loss values and gradients, the billion-parameter shape count, pretraining, reward signs, interruption recovery and paired evaluation. The full sequence uses a reduced network in CPU tests. The physics checks exercise all six task families with MuJoCo.
+
+`test_multilayer_convergence.py` checks that early hints cannot stop training, tied scores follow the improvement threshold, budget and plateau stops are distinct, and the chosen checkpoints reproduce the validation adapters.

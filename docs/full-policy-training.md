@@ -16,19 +16,19 @@ A weak specialist continues from its last saved factors for another epoch. Each 
 
 At 32 coordinates per matrix, the generator has 1,012,467,605 trainable parameters. Most are in the network that processes the description. This count excludes SmolVLA, the fixed text encoder, the training-only weight encoder and the saved directions used to reconstruct weights.
 
-**Pretraining** follows the order of the [original training code](../weight_space_decoder/demo.py). A fresh weight encoder spends 240 updates learning compact representations of the admitted LoRA changes. The planner learns to remove noise from the resulting 32-number plans. A recurrent decoder predicts a code for each matrix in sequence. Of 520 planning updates, the first 100 use scene hints from the training settings and the last 420 use plain descriptions. Only plain descriptions enter the later training stages, validation and test.
+**Pretraining** follows the order of the [original training code](../weight_space_decoder/demo.py). A fresh weight encoder learns compact representations of admitted LoRA changes. It stops after four consecutive 20-update windows without a meaningful drop in average error. The improvement threshold is 0.5%, with a minimum absolute decrease of 0.00001. The planner learns to remove noise from the resulting 32-number plans. A recurrent decoder predicts a code for each matrix in sequence. The first 100 planning updates use scene hints from the training settings. The remaining updates use plain descriptions. On this second portion, four 25-update windows without a 1% improvement in plan, layer code and coordinate error end pretraining. The same absolute minimum applies. Both checks accumulate small improvements against the last meaningful best. Only plain descriptions enter the later training stages, validation and test.
 
 This version uses compact per-matrix directions calculated from the training examples. It computes similarities between effective matrix updates for the encoder and gives extra weight to the action output. The decoder writes coordinates along those directions. This limits the changes it can express. V3 used 37 separate writers that emitted factor entries directly.
 
-**Stage 1 trains against the weights.** Two different LoRA factor pairs can make the same change to a model. The loss compares the resulting products of the factors, called BA. Each varying matrix contributes equally after scaling by the variation among its teachers. The loss includes weight error outside the retained directions. The implementation computes the same quantity using smaller matrices. Tests compare both the value and its gradient with direct multiplication. The run saves checkpoints after 10, 30 and 80 updates. Each faces three fresh starts on each of six validation settings. The checkpoint with the most completions wins, with ties going to the earlier one.
+**Stage 1 trains against the weights.** Two different LoRA factor pairs can make the same change to a model. The loss compares the resulting products of the factors, called BA. Each varying matrix contributes equally after scaling by the variation among its teachers. The loss includes weight error outside the retained directions. The implementation computes the same quantity using smaller matrices. Tests compare both the value and its gradient with direct multiplication. Every 25 updates the model faces the same three starts on each of six separate validation settings. It saves a new best when it completes more tasks, or when completions tie and the average reward increases by at least 0.01. Three checks in a row without improvement end this stage.
 
 **Stage 2 trains through simulation.** The selected generator reads a training description. For each update, the trainer tries two opposite random changes to its plan. It turns both plans into actual LoRAs and runs them on identical fresh starting conditions. Each attempt lasts 150 actions. Each success earns +1. Every failure earns between −1 and −0.1. A grasp and lift earn partial credit. Placement also measures how far the object moved toward the target and how long it settled. Holding measures height near the pickup point and time held. An object knocked into the air without a grasp earns no lift credit.
 
-The trainer uses each signed reward to adjust the probability of the sampled plan. Better outcomes become more likely relative to worse ones. Equal scores skip the update. The text network and planner learn during this step. The layer decoder, weight directions and robot policy stay fixed. Reward updates rotate through the six training families. No validation or test result supplies a gradient. The final comparison runs the supervised generator, its reinforced version, a mean adapter, unrelated descriptions and v3 on the same 30 test starts. This measures simulated behavior only.
+The trainer uses each signed reward to adjust the probability of the sampled plan. Better outcomes become more likely relative to worse ones. Equal scores skip the update. The text network and planner learn during this step. The layer decoder, weight directions and robot policy stay fixed. Reward updates rotate through the six training families. The trainer records the unmodified parent at step zero and evaluates every 12 updates, two cycles through the training families. It uses the same validation settings and three-check stopping rule. The best reinforced checkpoint represents at least one actual round of training. Its result can still be worse than the supervised parent. No validation or test result supplies a gradient. The final comparison runs the supervised generator, its reinforced version, a mean adapter, unrelated descriptions and v3 on the same 30 test starts. This measures simulated behavior only.
 
 ## Reproduce the training sequence
 
-Use the prepared expanded files and pinned policy environment from the [synthetic study](synthetic-training.md). The example below uses a single training folder and a CUDA device. It assumes the original 50-demo fits, both cached text files, a wrist profile, simulator assets and the original v3 comparison exports are present. Run in a fresh directory under `.runs`. The study itself also supports disjoint groups through `--offset` and `--limit`.
+Use the prepared expanded files and pinned policy environment from the [synthetic study](synthetic-training.md). The example below uses a single training folder and a CUDA device. The generator has no fixed epoch count. Its four phases stop independently. The two-round example limit applies only to individual robot skills. It assumes the original 50-demo fits, both cached text files, a wrist profile, simulator assets and the original v3 comparison exports are present. Run in a fresh directory under `.runs`. The study itself also supports disjoint groups through `--offset` and `--limit`.
 
 ```bash
 set -eu
@@ -43,32 +43,22 @@ for round in 1 2; do
     --output "$R/retries" --round "$round"
 done
 A="$R/retries/round-2/accepted.jsonl"
-python -m weight_space_decoder.multilayer_generator train \
-  "$A" "$E/capabilities.jsonl" "$E/capabilities.pt" "$R/generator" \
-  --device cuda --size billion --width 32 --hints "$E/text.pt" \
-  --encoder-steps 240 --warm 520 --epochs 10 30 80
-export_split() {
-  python -m weight_space_decoder.multilayer_generator export \
-    "$R/generator/$1.pt" "$E/capabilities.jsonl" "$E/capabilities.pt" \
-    "$R/exports/$1" --device cuda --split "$2"
-}
-compare_models() {
-  python -m weight_space_decoder.multilayer_evaluate "$E/tasks.jsonl" \
-    "$R/exports" "$R/eval" --candidate epoch-0010 epoch-0030 epoch-0080 \
-    --device cuda --profile "$P" \
-    --original-v3 "$E/continued/comparison/original_v3" "$@"
-}
-for name in epoch-0010 epoch-0030 epoch-0080; do export_split "$name" val; done
-compare_models --validation-only
-winner=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["selected_candidate"])' "$R/eval/summary.json")
-python -m weight_space_decoder.multilayer_reinforce \
-  "$R/generator/$winner.pt" "$A" "$E/capabilities.jsonl" "$E/capabilities.pt" \
-  "$R/generator/rl.pt" --device cuda --profile "$P" --tasks "$E/tasks.jsonl" \
-  --starts 2 --steps 60
-export_split rl val
-export_split "$winner" test
-export_split rl test
-compare_models --reinforced "$R/generator/rl.pt"
+for stage in supervised reinforced; do
+  python -m weight_space_decoder.multilayer_convergence "$stage" "$A" "$E" "$R/generator" \
+    --device cuda --profile "$P" --scratch "$R/temporary"
+done
+for name in supervised rl; do
+  for split in val test; do
+    python -m weight_space_decoder.multilayer_generator export \
+      "$R/generator/$name.pt" "$E/capabilities.jsonl" "$E/capabilities.pt" \
+      "$R/exports/$name" --device cuda --split "$split"
+  done
+done
+python -m weight_space_decoder.multilayer_evaluate "$E/tasks.jsonl" \
+  "$R/exports" "$R/eval" --candidate supervised --reinforced "$R/generator/rl.pt" \
+  --device cuda --profile "$P" --original-v3 "$E/continued/comparison/original_v3"
 ```
 
-The reinforcement step limit includes completed steps. Before testing, rerun the same command with a larger limit to continue. Keep the supervised checkpoint, the accepted manifest and its referenced files unchanged. Preserve the `space` directory beside each generator checkpoint. A checkpoint by itself cannot produce a full adapter. Each reinforced step has a matching record under `rl.rollouts` with the training ID, seeds, sampled plans, rewards and simulator traces. The 60-step limit above is an example.
+Keep the accepted manifest and the files it references unchanged. Preserve the `space` directory beside the generator checkpoints. A checkpoint by itself cannot produce a full adapter. The histories in `supervised.json` and `rl.json` distinguish the last step from the selected step. A plateau here means these checks stopped showing useful improvement. It does not establish that no better policy is possible.
+
+Each reinforcement update has a record under `rl.rollouts` with the training ID, seeds, sampled plans, rewards and simulator traces. The optional `--deadline` is a Unix timestamp for stopping at a validation check. This is recorded separately as a budget stop. It does not switch off rental billing or interrupt the two pretraining phases.

@@ -42,3 +42,5 @@ install_models.py checks and loads the pinned v3 generator and prepares the scen
 [Full-policy training](../docs/full-policy-training.md) starts individual skills with `multilayer_study.py`. The injection and merge code in `full_inject.py` and `full_adapter.py` keeps the SmolVLA base unchanged. `multilayer.py` trains the factors. `multilayer_probe.py` and `multilayer_retry.py` measure overfitting on separate recordings and continue weak skills.
 
 `multilayer_network.py` and `multilayer_pretrain.py` build a new description network, planner and layer decoder. `multilayer_generator.py` fits effective weight changes and exports adapters. `multilayer_reinforce.py` uses simulated trials and `multilayer_reward.py` to update the generator. `multilayer_evaluate.py` compares both stages with the controls on paired starts.
+
+`multilayer_convergence.py` monitors both stages and saves the best weights. `multilayer_validation.py` runs the 18 validation starts without using the six test settings. The weight encoder and plan pretraining in `multilayer_pretrain.py` use their own rolling error checks.

@@ -3,6 +3,7 @@
 import argparse
 from collections import defaultdict
 from contextlib import ExitStack
+from itertools import count
 import json
 import math
 from pathlib import Path
@@ -25,6 +26,7 @@ from .synthetic_scene import FPS, FRAMES, SyntheticScene
 
 SEED_BASE = 60_000_000
 SEED_STRIDE = 100
+VALIDATION_INTERVAL = 12
 
 
 def policy_loss(mean, samples, rewards, sigma):
@@ -140,11 +142,15 @@ def reward_tensor(task, receipt, seeds, device):
 
 
 def run(
-    checkpoint, accepted, capabilities, vectors, output, *, steps, starts=2,
+    checkpoint, accepted, capabilities, vectors, output, *, steps=None, starts=2,
     sigma=0.5, lr=None, seed=17, device="cpu", profile=PROFILE_PATH, tasks=None,
-    save_every=None,
+    save_every=None, monitor=None,
 ):
-    if (steps < 1 or not 1 <= starts <= SEED_STRIDE or not math.isfinite(sigma) or sigma <= 0
+    adaptive = steps is None
+    if adaptive != (monitor is not None):
+        raise ValueError("Choose either a fixed step limit or a validation monitor")
+    if ((steps is not None and steps < 1) or not 1 <= starts <= SEED_STRIDE
+            or not math.isfinite(sigma) or sigma <= 0
             or (lr is not None and (not math.isfinite(lr) or lr <= 0))
             or (save_every is not None and save_every < 1)):
         raise ValueError("Choose positive steps, sigma, learning rate and save interval, with 1–100 paired starts")
@@ -177,11 +183,13 @@ def run(
     }
     if billion:
         provenance.update(version=2, optimizer=optimization, exploration="plan", layer_decoder_frozen=True)
+    if adaptive:
+        provenance["validation_interval"] = VALIDATION_INTERVAL
     template = {name: value for name, value in saved.items() if name != "state"}
     evidence = output.with_suffix(".rollouts")
     state = saved
     complete, checksums = 0, []
-    if output.exists():
+    if not adaptive and output.exists():
         state = torch.load(output, map_location="cpu", weights_only=True, mmap=True)
         export_keys = (
             "schema", "train_ids", "teacher_sha256", "hashes", "space_sha256",
@@ -215,19 +223,44 @@ def run(
     if complete and not billion:
         optimizer.load_state_dict(state["rl_optimizer"])
     del saved, state
-    runner = None
-    for step in range(complete + 1, steps + 1):
+
+    def simulator():
+        policy = SO101Policy(settings, device=device, num_steps=1)
+        policy.policy.eval().requires_grad_(False)
+        return policy, FullAdapterSwap(policy.policy)
+
+    def payload(step):
+        return dict(
+            template, state=model.state_dict(), rl_provenance=provenance, rl_step=step,
+            rl_optimizer=optimizer.state_dict(), rl_evidence_sha256=checksums.copy(),
+            rl_optimization=optimization, rl_save_every=None if adaptive else save_every,
+        )
+
+    def predict(prompt):
+        return model.sample_plan(prompt) if billion else model(prompt)
+
+    runner = swap = None
+    if adaptive:
+        # On restart, reconstruct from the supervised baseline and the saved
+        # reward receipts. A monitor's best file need not be the last step.
+        runner, swap = simulator()
+        with torch.no_grad():
+            state = payload(0)
+            if monitor.check(0, model, state, runner=runner, swap=swap):
+                return state
+        del state
+    for step in count(complete + 1):
         index = scheduled_index(families, step, seed)
         task = original[index]
         first_seed = SEED_BASE + (step - 1) * SEED_STRIDE
         seeds = list(range(first_seed, first_seed + starts))
         prompt = text[index].to(device)
-        if billion:
+        if billion or adaptive:
             # Keep the large conditioner's saved activations out of the simulator phase.
             with torch.no_grad():
-                mean = model.sample_plan(prompt)
+                mean = predict(prompt)
         else:
-            mean = model(prompt)
+            mean = predict(prompt)
         generator = torch.Generator().manual_seed(seed + step - 1)
         offset = torch.randn(mean.shape, generator=generator).to(mean) * sigma
         samples = torch.stack((mean.detach() + offset, mean.detach() - offset))
@@ -242,9 +275,7 @@ def run(
                 raise ValueError(f"Saved rollout inputs changed for step {step}")
         else:
             if runner is None:
-                runner = SO101Policy(settings, device=device, num_steps=1)
-                runner.policy.eval().requires_grad_(False)
-                swap = FullAdapterSwap(runner.policy)
+                runner, swap = simulator()
             with torch.no_grad():
                 coefficients = model.decode_plan(samples) if billion else samples
             receipt = {
@@ -255,8 +286,8 @@ def run(
         reward_tie = rewards[0].item() == rewards[1].item()
         grad_norm = 0.0
         if not reward_tie:
-            if billion:
-                mean = model.sample_plan(prompt)
+            if billion or adaptive:
+                mean = predict(prompt)
             loss = policy_loss(mean, samples, rewards, sigma)
             loss.backward()
             grad_norm = torch.nn.utils.clip_grad_norm_(
@@ -264,20 +295,28 @@ def run(
             ).item()
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
+            del loss
+        del mean
         checksums.append(digest(path))
-        if step % save_every == 0 or step == steps:
-            state = dict(
-                template, state=model.state_dict(), rl_provenance=provenance, rl_step=step,
-                rl_optimizer=optimizer.state_dict(), rl_evidence_sha256=checksums,
-                rl_optimization=optimization, rl_save_every=save_every,
-            )
+        if not adaptive and (step % save_every == 0 or step == steps):
+            state = payload(step)
             save_checkpoint(output, state)
         print(json.dumps({
             "step": step, "id": task["id"], "plus_reward": rewards[0].item(),
             "minus_reward": rewards[1].item(), "gradient_norm": grad_norm,
             "reward_tie": reward_tie,
         }), flush=True)
-    return state
+        if adaptive:
+            if step % VALIDATION_INTERVAL == 0:
+                # The monitor saves its best payload synchronously. Its
+                # tensors refer to this model to avoid a second weight copy.
+                with torch.no_grad():
+                    state = payload(step)
+                    if monitor.check(step, model, state, runner=runner, swap=swap):
+                        return state
+                del state
+        elif step == steps:
+            return state
 
 
 if __name__ == "__main__":

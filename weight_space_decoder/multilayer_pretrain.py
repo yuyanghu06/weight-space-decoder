@@ -14,6 +14,49 @@ from .study import fixed_noise
 PLAN_WIDTH = 32
 SKETCH_WIDTH = 32
 CODE_WIDTH = 21
+MIN_ABSOLUTE_GAIN = 1e-5
+STALE_WINDOWS = 4
+
+
+class RollingLoss:
+    """Stop after four windows without a meaningful cumulative loss decrease."""
+
+    def __init__(self, window, relative_gain):
+        self.window = window
+        self.relative_gain = relative_gain
+        self.reference = None
+        self.waiting = 0
+        self.total = 0.0
+        self.count = 0
+        self.history = []
+
+    def observe(self, step, loss):
+        if not math.isfinite(loss):
+            raise ValueError("Cannot measure convergence from a nonfinite loss")
+        self.total += loss
+        self.count += 1
+        if self.count < self.window:
+            return False
+        mean = self.total / self.count
+        self.total = 0.0
+        self.count = 0
+        if self.reference is None or (
+            self.reference - mean >= max(self.reference * self.relative_gain, MIN_ABSOLUTE_GAIN)
+        ):
+            self.reference = mean
+            self.waiting = 0
+        else:
+            self.waiting += 1
+        self.history.append({
+            "step": step, "mean_loss": mean, "significant_best": self.reference, "waiting": self.waiting,
+        })
+        return self.waiting >= STALE_WINDOWS
+
+    def settings(self):
+        return {
+            "window": self.window, "relative_gain": self.relative_gain,
+            "absolute_gain": MIN_ABSOLUTE_GAIN, "stale_windows": STALE_WINDOWS,
+        }
 
 
 class PretrainedGenerator(nn.Module):
@@ -103,10 +146,10 @@ def weight_features(teacher_grams):
     return features.transpose(0, 1).float(), similarity.float()
 
 
-def encode_teacher_weights(teacher_grams, action_index, *, steps=240):
+def encode_teacher_weights(teacher_grams, action_index, *, steps=240, return_stats=False):
     """Run the original v3 WeightEncoder on only the admitted training teachers."""
     count = len(teacher_grams)
-    if not 0 <= action_index < count or steps < 1:
+    if not 0 <= action_index < count or (steps is not None and steps < 1):
         raise ValueError("Expected a valid action-layer index and positive encoder steps")
     features, similarity = weight_features(teacher_grams)
     # The original encoder reserves the last layer's code for the action part
@@ -117,20 +160,40 @@ def encode_teacher_weights(teacher_grams, action_index, *, steps=240):
     similarity = similarity[order]
     encoder = WeightEncoder(count, features=SKETCH_WIDTH + 1, width=PLAN_WIDTH).to(features)
     optimizer = torch.optim.AdamW(encoder.parameters(), lr=.004)
-    for _ in range(steps):
+    monitor = RollingLoss(20, .005) if steps is None else None
+    step = 0
+    while True:
+        step += 1
         optimizer.zero_grad(set_to_none=True)
         loss = encoder.objective(features, similarity)
         loss.backward()
         optimizer.step()
+        if monitor is None:
+            if step == steps:
+                break
+        else:
+            stop = monitor.observe(step, loss.item())
+            if step % monitor.window == 0:
+                print(json.dumps({"stage": "encoder_check", **monitor.history[-1]}, allow_nan=False), flush=True)
+            if stop:
+                break
     with torch.no_grad():
         plans, codes = encoder(features)
-    return plans, codes[:, inverse], loss.item()
+    value = loss.item()
+    stats = {
+        "encoder_steps": step, "encoder_loss": value,
+        "encoder_stop_reason": "plateau" if monitor is not None else "fixed_steps",
+        "encoder_convergence": monitor.settings() if monitor is not None else None,
+        "encoder_history": monitor.history if monitor is not None else [{"step": step, "loss": value}],
+    }
+    result = plans, codes[:, inverse], value
+    return (*result, stats) if return_stats else result
 
 
 def warmup(model, plan, coords, text, hints, *, teacher_grams, action_index,
            warm=520, seed=17, encoder_steps=240):
     """Warm from fresh teacher-weight codes, using hints before plain descriptions."""
-    if warm < 2:
+    if warm is not None and warm < 2:
         raise ValueError("Need nonempty hinted and plain warm phases")
     model.train()
     coords = coords.detach().to(model.planner.noisy.weight)
@@ -146,10 +209,13 @@ def warmup(model, plan, coords, text, hints, *, teacher_grams, action_index,
         raise ValueError("Expected aligned descriptions, teacher BA Grams and per-layer scores")
     # The generator may have a separate global PCA plan for diagnostics.
     # Warm targets here always come from the original learned weight encoder.
-    plan, codes, encoder_loss = encode_teacher_weights(
-        teacher_grams.detach().to(text.device), action_index, steps=encoder_steps,
+    plan, codes, encoder_loss, encoder_stats = encode_teacher_weights(
+        teacher_grams.detach().to(text.device), action_index, steps=encoder_steps, return_stats=True,
     )
-    print(json.dumps({"stage": "encoder", "steps": encoder_steps, "loss": encoder_loss}, allow_nan=False), flush=True)
+    print(json.dumps({
+        "stage": "encoder", "steps": encoder_stats["encoder_steps"], "loss": encoder_loss,
+        "stop_reason": encoder_stats["encoder_stop_reason"],
+    }, allow_nan=False), flush=True)
     with torch.no_grad():
         model.center.copy_(text.mean(0, keepdim=True))
 
@@ -162,12 +228,20 @@ def warmup(model, plan, coords, text, hints, *, teacher_grams, action_index,
     ]
     compact = torch.optim.AdamW(compact_parameters, lr=.003, weight_decay=.0001)
     optimizers = (conditioner, compact)
-    schedules = [torch.optim.lr_scheduler.CosineAnnealingLR(opt, warm, eta_min=.00015)
-                 for opt in optimizers]
+    # Keep the old cosine schedule for explicit fixed-step runs. In adaptive
+    # mode use fixed learning rates so there is no implicit epoch horizon.
+    schedules = (
+        [torch.optim.lr_scheduler.CosineAnnealingLR(opt, warm, eta_min=.00015)
+         for opt in optimizers]
+        if warm is not None else ()
+    )
     rng = torch.Generator(device=plan.device).manual_seed(seed)
-    hint_steps = min(100, warm // 2)
+    hint_steps = 100 if warm is None else min(100, warm // 2)
+    monitor = RollingLoss(25, .01) if warm is None else None
     curve = []
-    for step in range(1, warm + 1):
+    step = 0
+    while True:
+        step += 1
         hinted = step <= hint_steps
         for opt in optimizers:
             opt.zero_grad(set_to_none=True)
@@ -176,22 +250,41 @@ def warmup(model, plan, coords, text, hints, *, teacher_grams, action_index,
         )
         (denoise + .5 * plan_fit + code_fit + score_fit).backward()
         torch.nn.utils.clip_grad_norm_(compact_parameters, 2., error_if_nonfinite=True)
-        for opt, schedule in zip(optimizers, schedules, strict=True):
+        for opt in optimizers:
             opt.step()
+        for schedule in schedules:
             schedule.step()
-        curve.append({
+        record = {
             "step": step,
             "phase": "hinted" if hinted else "plain",
             "denoising_loss": denoise.item(),
             "plan_loss": plan_fit.item(),
             "layer_code_loss": code_fit.item(),
             "layer_score_loss": score_fit.item(),
-        })
+        }
+        curve.append(record)
         if step in (1, hint_steps, hint_steps + 1, warm) or step % 50 == 0:
-            print(json.dumps({"stage": "plan", **curve[-1]}, allow_nan=False), flush=True)
+            print(json.dumps({"stage": "plan", **record}, allow_nan=False), flush=True)
+        if monitor is None:
+            if step == warm:
+                break
+        elif not hinted:
+            # The plan sample uses fixed seeded noise. Exclude the randomly
+            # noised denoising objective from the convergence signal.
+            stable_loss = .5 * record["plan_loss"] + record["layer_code_loss"] + record["layer_score_loss"]
+            stop = monitor.observe(step, stable_loss)
+            if (step - hint_steps) % monitor.window == 0:
+                print(json.dumps({"stage": "plan_check", **monitor.history[-1]}, allow_nan=False), flush=True)
+            if stop:
+                break
     for opt in optimizers:
         opt.zero_grad(set_to_none=True)
+    reason = "plateau" if monitor is not None else "fixed_steps"
+    print(json.dumps({"stage": "plan_stop", "steps": step, "stop_reason": reason}), flush=True)
     return {
-        "encoder_steps": encoder_steps, "encoder_loss": encoder_loss,
-        "hint_steps": hint_steps, "plain_steps": warm - hint_steps, "curve": curve,
+        **encoder_stats,
+        "warm_steps": step, "warm_stop_reason": reason,
+        "warm_convergence": monitor.settings() if monitor is not None else None,
+        "hint_steps": hint_steps, "plain_steps": step - hint_steps, "curve": curve,
+        "warm_history": monitor.history if monitor is not None else [curve[-1]],
     }

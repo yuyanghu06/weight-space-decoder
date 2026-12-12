@@ -3,6 +3,7 @@
 import argparse
 from contextlib import ExitStack
 from hashlib import file_digest
+from itertools import count
 import json
 import math
 from pathlib import Path
@@ -306,8 +307,11 @@ def peak_memory(device):
 
 
 def train(accepted, capabilities, vectors, output, epochs, width, device, seed,
-          size="tiny", hints=None, warm=520, encoder_steps=240):
-    if not epochs or min(epochs) < 1 or width < 1:
+          size="tiny", hints=None, warm=520, encoder_steps=240, monitor=None):
+    """Run fixed checkpoints or let the validation monitor select and stop training."""
+    if (epochs is None) != (monitor is not None):
+        raise ValueError("Supply either fixed epochs or a convergence monitor")
+    if width < 1 or (epochs is not None and (not epochs or min(epochs) < 1)):
         raise ValueError("Epochs and basis width must be positive")
     if size not in ("tiny", "billion"):
         raise ValueError("Expected a tiny or billion generator")
@@ -319,7 +323,8 @@ def train(accepted, capabilities, vectors, output, epochs, width, device, seed,
         raise ValueError("Need at least two distinct accepted descriptions")
     hashes = {"accepted": digest(accepted), "capabilities": digest(capabilities), "vectors": digest(vectors)}
     if billion:
-        if hints is None or warm < 2 or encoder_steps < 1:
+        if (hints is None or (warm is not None and warm < 2)
+                or (encoder_steps is not None and encoder_steps < 1)):
             raise ValueError("Billion pretraining needs --hints, at least two warm steps and an encoder pass")
         original = capabilities.with_name("tasks.jsonl")
         scenes, hinted = read_inputs(original, hints)
@@ -367,6 +372,10 @@ def train(accepted, capabilities, vectors, output, epochs, width, device, seed,
             teacher_grams=objective.teacher_grams, action_index=objective.head_index,
             encoder_steps=encoder_steps,
         )
+        if warm is None:
+            metadata["warm"] = metadata["warm_stats"]["warm_steps"]
+        if encoder_steps is None:
+            metadata["encoder_steps"] = metadata["warm_stats"]["encoder_steps"]
         # Adafactor already bounds its own update norm. Only the compact
         # planner and layer decoder use AdamW and external gradient clipping.
         clipped = [p for name, p in model.named_parameters() if not name.startswith("conditioner.")]
@@ -375,8 +384,9 @@ def train(accepted, capabilities, vectors, output, epochs, width, device, seed,
             torch.optim.AdamW(clipped, lr=lr, weight_decay=0),
         ]
         metadata["compact_optimizer"] = "AdamW"
-        schedules = [torch.optim.lr_scheduler.CosineAnnealingLR(opt, max(epochs), eta_min=.000001)
-                     for opt in optimizers]
+        if epochs is not None:
+            schedules = [torch.optim.lr_scheduler.CosineAnnealingLR(opt, max(epochs), eta_min=.000001)
+                         for opt in optimizers]
     else:
         nn.init.zeros_(model[-1].weight)
         nn.init.zeros_(model[-1].bias)
@@ -387,7 +397,22 @@ def train(accepted, capabilities, vectors, output, epochs, width, device, seed,
         plan = model(text)
         return model.decode_plan(plan) if billion else plan
 
-    for epoch in range(1, max(epochs) + 1):
+    metadata.update({
+        "seed": seed, "schema": schema.to_dict(), "space_sha256": checksums,
+        "layer_training_variance": {
+            layer.name: variance for layer, variance in zip(schema.layers, variances, strict=True)
+        },
+        "hashes": hashes, "train_ids": [row["id"] for row in admitted],
+        "teacher_sha256": {row["id"]: row["adapter_sha256"] for row in admitted},
+    })
+    if monitor is not None:
+        metadata.update(check_interval=25, learning_rate_schedule="constant")
+        for optimizer in optimizers:
+            optimizer.zero_grad(set_to_none=True)
+        monitor.setup(output, schema, device, metadata)
+
+    updates = count(1) if epochs is None else range(1, max(epochs) + 1)
+    for epoch in updates:
         for optimizer in optimizers:
             optimizer.zero_grad(set_to_none=True)
         loss = objective(predict())
@@ -397,27 +422,32 @@ def train(accepted, capabilities, vectors, output, epochs, width, device, seed,
             optimizer.step()
         for schedule in schedules:
             schedule.step()
-        if epoch in epochs:
-            with torch.no_grad():
-                prediction = predict()
-                scores = {
-                    "train_reconstruction_loss": objective(prediction).item(),
-                    "train_coefficient_loss": F.mse_loss(
-                        prediction, objective.coordinates if billion else labels,
-                    ).item(),
-                    "peak_memory_bytes": peak_memory(text.device),
-                }
+        check = epoch % metadata["check_interval"] == 0 if monitor is not None else epoch in epochs
+        if not check:
+            continue
+        # The frozen policy uses the same device for validation. Release the
+        # training graph and gradients before computing any evaluation scores.
+        del loss
+        for optimizer in optimizers:
+            optimizer.zero_grad(set_to_none=True)
+        model.eval()
+        with torch.no_grad():
+            prediction = predict()
+            scores = {
+                "train_reconstruction_loss": objective(prediction).item(),
+                "train_coefficient_loss": F.mse_loss(
+                    prediction, objective.coordinates if billion else labels,
+                ).item(),
+                "peak_memory_bytes": peak_memory(text.device),
+            }
+            del prediction
             print(json.dumps({"epoch": epoch, **scores}, allow_nan=False), flush=True)
-            torch.save({
-                "epoch": epoch, "seed": seed, "schema": schema.to_dict(),
-                "state": model.state_dict(),
-                "space_sha256": checksums, "layer_training_variance": {
-                    layer.name: variance for layer, variance in zip(schema.layers, variances, strict=True)
-                },
-                "hashes": hashes, "train_ids": [row["id"] for row in admitted],
-                "teacher_sha256": {row["id"]: row["adapter_sha256"] for row in admitted},
-                **metadata, **scores,
-            }, output / f"epoch-{epoch:04d}.pt")
+            payload = {**metadata, "epoch": epoch, "state": model.state_dict(), **scores}
+            if monitor is None:
+                torch.save(payload, output / f"epoch-{epoch:04d}.pt")
+            elif monitor.check(epoch, model, payload):
+                return
+        model.train()
 
 
 def wrong_order(tasks):

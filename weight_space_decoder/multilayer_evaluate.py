@@ -12,11 +12,11 @@ from safetensors import safe_open
 import torch
 
 from .adapters import AdapterSchema, validate_adapter_header
-from .multilayer_generator import wrong_order
+from .multilayer_generator import digest, wrong_order
 from .policy import Profile, SO101Policy
 from .smolvla import smolvla_schema
 from .so101 import JOINTS
-from .synthetic_fit import PROFILE_PATH, digest
+from .synthetic_fit import PROFILE_PATH
 from .synthetic_rollout import DRAW_SEEDS, play
 from .synthetic_scene import FPS, FRAMES, WRIST_FRAMES, SyntheticScene
 
@@ -231,9 +231,9 @@ def reinforced_export(root, checkpoint_hash, split, settings):
 
 def evaluate(tasks, candidate_root, output, candidate, device, profile, original_v3=None,
              validation_only=False, reinforced=None):
-    if (len(candidate) < 2 or len(set(candidate)) != len(candidate)
+    if (not candidate or len(set(candidate)) != len(candidate)
         or not all(safe_name(name) and name not in {"original_v3", "reinforced"} for name in candidate)):
-        raise ValueError("Supply at least two distinct file-safe candidate names")
+        raise ValueError("Supply distinct file-safe candidate names")
     selected = load_settings(tasks)
     legacy = smolvla_schema(16, full=True)
     first_validation_id = selected["val"][0][1]["id"]
@@ -278,7 +278,8 @@ def evaluate(tasks, candidate_root, output, candidate, device, profile, original
     summary_path = output / "summary.json"
     summary = dict(
         plan, selected_candidate=winner,
-        selection_rule="Most validation completions. Ties use the supplied candidate order.",
+        selection_rule=("Previously selected on validation starts. Recheck the frozen checkpoint."
+                        if len(candidate) == 1 else "Most validation completions. Ties use the supplied candidate order."),
         validation=validation, test=None,
     )
     previous = {}

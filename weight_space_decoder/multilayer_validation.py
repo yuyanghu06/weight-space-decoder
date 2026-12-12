@@ -1,0 +1,100 @@
+"""Measure generator progress on fixed, paired SO-101 validation starts."""
+
+from contextlib import ExitStack
+import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import torch
+
+from .adapters import save_adapter
+from .full_adapter import FullAdapterSwap
+from .multilayer_evaluate import SEED_BASE, SEED_STRIDE, STARTS, load_settings, record_matches
+from .multilayer_generator import decode, digest, read_inputs
+from .multilayer_reward import reward
+from .policy import Profile, SO101Policy
+from .synthetic_rollout import play
+from .synthetic_scene import FPS, FRAMES, SyntheticScene
+
+
+class Validation:
+    """Evaluate the same six settings and three starts per setting every time."""
+
+    def __init__(self, tasks, capabilities, vectors, profile, device, scratch):
+        self.settings = load_settings(tasks)["val"]
+        descriptions, text = read_inputs(capabilities, vectors)
+        for index, task in self.settings:
+            if index >= len(descriptions):
+                raise ValueError(f"Missing plain validation description for {task['id']}")
+            description = descriptions[index]
+            if dict(task, capability_description=description["capability_description"]) != description:
+                raise ValueError(f"Plain validation description belongs to a different setting: {task['id']}")
+        indices = [index for index, _ in self.settings]
+        self.text = text[indices].to(device) * math.sqrt(text.size(1))
+        self.profile = Profile.load(profile)
+        if (
+            self.profile.units != "radians"
+            or self.profile.fps != FPS
+            or self.profile.chunk_size != 50
+            or list(self.profile.cameras) != ["wrist"]
+        ):
+            raise ValueError("Expected a 30 Hz radian profile with a wrist camera and 50-action chunks")
+        self.device = device
+        self.scratch = Path(scratch)
+        self._runner = self._swap = None
+
+    @torch.no_grad()
+    def evaluate(self, model, schema, space, runner=None, swap=None):
+        """Generate adapters from plain text and score fresh closed-loop rollouts."""
+        if (runner is None) != (swap is None):
+            raise ValueError("Provide both a resident policy and its adapter swap, or neither")
+        if runner is None:
+            if self._runner is None:
+                runner = SO101Policy(self.profile, device=self.device, num_steps=1)
+                self._swap = FullAdapterSwap(runner.policy)
+                self._runner = runner
+            runner, swap = self._runner, self._swap
+
+        training = model.training
+        model.eval()
+        try:
+            scores = model.decode_plan(model(self.text)).cpu()
+            records = self._rollout(scores, schema, space, runner, swap)
+        finally:
+            model.train(training)
+        return {
+            "successes": sum(record["metrics"]["success"] for record in records),
+            "trials": len(records),
+            "mean_reward": math.fsum(record["reward"] for record in records) / len(records),
+            "records": records,
+        }
+
+    def _rollout(self, scores, schema, space, runner, swap):
+        records = []
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix="validation-", dir=self.scratch) as temporary:
+            path = Path(temporary) / "adapter.safetensors"
+            for (index, task), score in zip(self.settings, scores, strict=True):
+                save_adapter(path, decode(score, schema, space), schema=schema)
+                adapter_hash = digest(path)
+                first_seed = SEED_BASE["val"] + index * SEED_STRIDE
+                seeds = list(range(first_seed, first_seed + STARTS["val"]))
+                try:
+                    swap.load(path)
+                    with ExitStack() as stack:
+                        scenes = [stack.enter_context(SyntheticScene(task, seed)) for seed in seeds]
+                        trials = play(runner, task, scenes, frames=FRAMES)
+                finally:
+                    swap.restore()
+                if not record_matches(trials, seeds):
+                    raise ValueError(f"Unexpected validation rollout for {task['id']}")
+                for trial in trials:
+                    metrics = trial["metrics"]
+                    records.append({
+                        "id": task["id"],
+                        "seed": trial["seed"],
+                        "metrics": metrics,
+                        "reward": reward(task, metrics),
+                        "adapter_sha256": adapter_hash,
+                    })
+        return records
