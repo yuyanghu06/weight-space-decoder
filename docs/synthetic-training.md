@@ -2,6 +2,8 @@
 
 The [Mac app](../app/info.md) still uses the [original v3 checkpoint](../.runs/hackathon/generator.pt). The [expanded study](../.runs/synthetic/expanded) tests whether a description alone can produce useful weights for new settings. Everything runs in simulation.
 
+The [next study](full-policy-training.md) starts a billion-parameter generator from random weights. It trains specialists across all 44 SmolVLA blocks, gives weak skills extra epochs, then teaches the generator first with the fitted weights and next with simulated success and distance to the goal. The v3 continuation results below belong to the earlier experiment.
+
 ## Extended training and release choice
 
 The [public model branches](https://huggingface.co/yuyanghu06/weight-space-decoder) preserve three checkpoints. The [dataset](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder) includes both types of descriptions and the original robot commands. The Mac app uses v3.

@@ -13,3 +13,5 @@
 [Training to a validation plateau](convergence.md) compares the six continuations with their starting models, including weight errors, predicted joint movements and simulator replays.
 
 [Synthetic SO-101 training](synthetic-training.md) records the 50-demo baseline, the comparison with 16 demos, the six task families, the 252 fitted files, the cost of continuing hackathon-v3 and the results on fresh starting positions.
+
+[Full-policy training](full-policy-training.md) describes the fresh billion-parameter generator, extra epochs for weak specialists, direct weight matching and simulation rewards.
