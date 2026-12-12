@@ -1,0 +1,90 @@
+.so101-viewer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #eeede7;
+}
+
+.so101-viewer canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.so101-viewer canvas:active { cursor: grabbing; }
+
+.so101-preview,
+.so101-preview canvas {
+  pointer-events: none;
+  cursor: inherit;
+}
+
+.so101-controls {
+  position: absolute;
+  bottom: clamp(20px, 4.25vh, 40px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  width: min(422px, calc(100% - 48px));
+  box-sizing: border-box;
+  padding: 7px 21px 7px 9px;
+  border-radius: 32px;
+  border: 1px solid rgba(255, 255, 255, .86);
+  box-shadow: 0 5px 20px rgba(57, 50, 29, .08), 0 1px 2px rgba(57, 50, 29, .05);
+  background: rgba(254, 254, 252, .87);
+  color: #272821;
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  font: 500 13px system-ui, sans-serif;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.so101-controls button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.so101-controls button svg { stroke: none; }
+.so101-controls button:hover { background: rgba(42, 40, 36, .06); }
+
+.so101-controls input {
+  flex: 1;
+  min-width: 40px;
+  height: 32px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  margin: 0;
+  background: transparent;
+}
+
+.so101-controls input::-webkit-slider-runnable-track {
+  height: 4px;
+  background: linear-gradient(to right, #31332e var(--played), #dfdfd9 var(--played));
+  border-radius: 4px;
+}
+
+.so101-controls input::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 12px;
+  width: 12px;
+  margin-top: -4px;
+  background: #31332e;
+  border-radius: 50%;
+}

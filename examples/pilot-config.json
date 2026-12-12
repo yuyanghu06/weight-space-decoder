@@ -1,0 +1,15 @@
+{
+  "token_width": 2048,
+  "batch_size": 2,
+  "codec_epochs": 24,
+  "planner_epochs": 80,
+  "model": {
+    "d_model": 96,
+    "heads": 4,
+    "codec_layers": 2,
+    "decoder_layers": 2,
+    "planner_layers": 2,
+    "latent_tokens": 8,
+    "latent_dim": 48
+  }
+}

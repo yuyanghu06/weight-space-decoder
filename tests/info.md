@@ -1,0 +1,38 @@
+# Tests
+
+Run `python -m unittest discover -s tests -v`. The tests cover canonicalization, the low-rank update loss, cached token generation, prompt masking and reproducible sampling. They also check the published rank-16 token shapes and verify a small checkpoint merge.
+
+`test_joint_training.py` applies just the matrix-product error to both output heads and checks their actual weight changes. It checks that the reference encoder stays frozen and that equal validation scores keep the earliest best checkpoint until a strict rise stops training.
+
+`test_text_training.py` compares gradient-enabled prompt-only generation with ordinary inference, checks both heads' derivatives by perturbing their weights and verifies checkpoint selection using an actual training step.
+
+The capability-conditioning tests trace the text fed to the encoder during planner warm-up and held-out generation, check saved checkpoint metadata and exercise legacy manifests.
+
+The hint curriculum test checks the training and scoring texts, the effective optimizer learning rates, progression through all epochs after a validation increase, and both checkpoint files.
+
+`test_dynamic_text.py` builds a small BERT encoder offline. It checks padding in mixed-length batches, the encoder’s length limit, warm-up after shuffling and the effect of words beyond token 64 when loading an older checkpoint.
+
+The EmbeddingGemma test checks the official prefix, normalized per-token features, frozen parameters and native length limit. The encoder refit test checks retention of the original compressor and planner weights, updates to both heads, checkpoint reload and fixed-duration training without hints.
+
+The pooled conditioning and planner tests cover sentence averaging, truncation and the effect of a changed description at fixed noise. The pretraining CLI test trains both phases on synthetic pairs, reloads the generator, and compares merged predictions against applying the generated factors separately. The dataset tests check equivalent factor pairs produce the same training tokens.
+
+The corpus tests cover source separation and LoRA rank conversion. The SO-101 tests use a local physics model, joint limits and scripted controls. The layer study tests exercise the continuous weight representation and generation.
+
+`test_calibration.py` checks scaling, combining updates at fixed rank, preserving original splits, selecting a known description before sampling, half-precision export and gradients in the alternative planner. `test_policy.py` checks camera order, state scaling, seeding, output shape and closed-loop control. `test_specialist.py` checks the small vocabulary and exact repacking of model weights. Full physics evidence is linked in [the handoff](../HANDOFF.md).
+
+The PEFT export test checks the complete layer set, base revision, scale and names of all 74 weights.
+- test_direct.py checks shared layers, equivalent factor rotations, layer order and gradients. test_behavior.py compares the cached movement loss with direct angle error and verifies that gradients reach generated weights without changing the base model.
+
+`test_continue_training.py` checks equal weight per public task, the error calculation against full matrices, masking of public text only, preservation of the two simulated outputs and the rate reductions before stopping.
+
+The synthetic scene tests check repeatable grasps and exclude open-jaw drops. The fitter tests compare cached movement error and gradients with the direct calculation. The rollout test checks that every method starts from the same conditions and consumes fresh observations.
+
+test_synthetic_train.py checks the parent hash, task order, exported scaling, and the saved action error against the individual calculation. test_desktop.py checks which requests use the two red-cube skills and how the measured poses and scores are returned to the window.
+
+The expansion, collection, baseline and streaming tests check the split of 252 tasks, the preservation of original demonstration files and failed attempts, shared fitting settings and the ability to resume after changing machines.
+
+test_desktop_scene.py tests the earlier command parser for object, color, destination, table, side and unsupported requests. The native command tests in app/src-tauri use the local cached models to check generated files and simulation outcomes.
+
+test_desktop_catalog.py checks the original and expanded training IDs and their descriptions. test_desktop_environments.py checks that cosine similarity ignores vector length, the selected command survives, and compares saved layouts with newly created scenes from identical starting conditions. test_desktop_props.py checks that display props leave joint order, mass and initial positions intact.
+
+The desktop tests check the 450-action app run, the unchanged benchmark, safe saved-file checks and separate outputs. The trainer tests check early stopping and the 3,600-epoch limit.

@@ -1,0 +1,377 @@
+import importlib.util
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import numpy as np
+import torch
+
+from weight_space_decoder import desktop
+from weight_space_decoder.desktop import (
+    CHECKPOINT,
+    generate,
+    measured_trace,
+    simulate,
+)
+from weight_space_decoder.desktop_scene import scene_for
+from weight_space_decoder.so101 import ASSETS, GOAL, START, SO101Sim, demonstration
+from weight_space_decoder.synthetic_rollout import play
+from weight_space_decoder.synthetic_scene import SyntheticScene
+
+
+class DesktopTests(unittest.TestCase):
+    def test_scene_selection_reuses_the_prompt_vector(self):
+        prompt = "Pick up the red cube and hold it."
+        text = torch.tensor([[0.1, 0.9]])
+        net = object()
+        saved = {
+            "embeddings": torch.eye(2),
+            "ids": ["sim-place", "sim-hold"],
+            "text": {"representation": "pooled"},
+        }
+        task = dict(scene_for("Hold the green toy."), scene_id="toy-left")
+        cases = [
+            # Changing the chosen scene, with the same prompt, tests that
+            # the bridge does not intercept a phrase by its wording.
+            ("direct", task, 1.0, text, True),
+            ("direct", dict(task, scored=False), 1.0, text, False),
+            ("direct", task, 0.919, text, False),
+            ("direct", task, 0.92, text, True),
+            ("hold", None, 0.97, saved["embeddings"][1:2], True),
+            ("place", None, 1.0, saved["embeddings"][0:1], True),
+            ("place", None, 0.96, text, True),
+            ("hold", None, 0.30, text, False),
+        ]
+        for skill, setting, score, expected, scored in cases:
+            match = {
+                "id": f"sim-{skill}" if setting is None else setting["scene_id"],
+                "skill": skill,
+                "task": setting,
+                "similarity": score,
+                "description": "A tabletop.",
+                "matched_description": "A model description.",
+            }
+            with (
+                self.subTest(skill=skill, similarity=score, scored=scored),
+                TemporaryDirectory() as tmp,
+                patch(
+                    "weight_space_decoder.demo.load", return_value=(net, saved)
+                ) as load,
+                patch("weight_space_decoder.study.embed", return_value=text) as encode,
+                patch(
+                    "weight_space_decoder.desktop_environments.find_scene",
+                    return_value=match,
+                ) as select,
+                patch("weight_space_decoder.demo.generate_embedded") as emit,
+            ):
+                directory = Path(tmp)
+                (directory / "prompt.txt").write_text(prompt)
+                adapter = directory / "adapter.safetensors"
+                adapter.write_bytes(b"test")
+                result = generate(directory)
+                load.assert_called_once_with(CHECKPOINT)
+                encode.assert_called_once()
+                self.assertEqual(
+                    encode.call_args.args[0], [{"capability_description": prompt}]
+                )
+                self.assertEqual(encode.call_args.args[1].representation, "pooled")
+                select.assert_called_once_with(text)
+                emit.assert_called_once()
+                self.assertIs(emit.call_args.args[0], net)
+                self.assertIs(emit.call_args.args[1], saved)
+                torch.testing.assert_close(emit.call_args.args[2], expected)
+                self.assertEqual(emit.call_args.args[3], adapter)
+                self.assertEqual(emit.call_args.kwargs, {"direct": True})
+                self.assertEqual(result["description"], prompt)
+                self.assertEqual(result["scene_id"], match["id"])
+                self.assertEqual(result["task"], setting)
+                self.assertEqual(result["scene_description"], match["description"])
+                self.assertEqual(
+                    result["matched_description"], match["matched_description"]
+                )
+                self.assertEqual(result["similarity"], score)
+                self.assertEqual(result["scored"], scored)
+                self.assertEqual(result["used_demo_embedding"], expected is not text)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("mujoco") and (ASSETS / "so101.xml").exists(),
+        "Needs the pinned MuJoCo arm",
+    )
+    def test_prediction_and_replay_load_the_same_known_scene(self):
+        task = dict(
+            scene_for("Hold the green toy."), scene_id="toy-left", start_pan=-0.12
+        )
+
+        with (
+            TemporaryDirectory() as tmp,
+            patch(
+                "weight_space_decoder.desktop_environments.simulation",
+                side_effect=SyntheticScene,
+            ) as load,
+            patch("weight_space_decoder.policy.Profile.load"),
+            patch("weight_space_decoder.policy.SO101Policy"),
+            patch.object(SyntheticScene, "wrist_image", return_value=np.zeros((256, 256, 3), dtype=np.uint8)),
+            patch("weight_space_decoder.synthetic_rollout.observe", side_effect=self._direct_prediction) as predict,
+        ):
+            directory = Path(tmp)
+            metadata = {
+                "id": "123",
+                "skill": "direct",
+                "task": task,
+                "scored": False,
+            }
+            (directory / "generate.json").write_text(json.dumps(metadata))
+            trace = simulate(directory)
+            record = json.loads((directory / "targets.json").read_text())
+            self._assert_desktop_motion(record, trace)
+            self.assertEqual(predict.call_count, 9)
+            self.assertTrue(all(call.args[1] == task["command"] for call in predict.call_args_list))
+            self.assertIsNone(trace["success"])
+            self.assertFalse(record["scored"])
+            self.assertEqual(record["task"], task)
+            self.assertEqual(load.call_count, 2)
+            for call in load.call_args_list:
+                self.assertEqual(call.args, (task, record["seed"]))
+            self.assertEqual(trace["scene"]["object"], "toy")
+
+    @staticmethod
+    def _direct_prediction(runner, command, states, wrist, noise):
+        targets = states.clone()
+        targets[:, 0] += 0.04
+        return None, targets[:, None, None, :].expand(-1, noise.size(1), 50, -1)
+
+    def _assert_desktop_motion(self, record, trace):
+        self.assertEqual(len(record["targets_rad"]), 450)
+        self.assertEqual(len({tuple(action) for action in record["targets_rad"][::50]}), 9)
+        self.assertEqual(record["fps"], 30)
+        self.assertEqual(trace["fps"], 30)
+        self.assertEqual(len(trace["frames"]), 451)
+        self.assertNotEqual(trace["frames"][0]["gripper"], trace["frames"][-1]["gripper"])
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("mujoco") and (ASSETS / "so101.xml").exists(),
+        "Needs the pinned MuJoCo arm",
+    )
+    def test_canonical_desktop_simulation_predicts_nine_fresh_action_chunks(self):
+        def predict(images, state, command):
+            self.assertIn("wrist", images)
+            targets = np.array(state)
+            targets[0] += 0.04
+            return np.tile(targets, (50, 1))
+
+        with (
+            TemporaryDirectory() as tmp,
+            patch("weight_space_decoder.policy.Profile.load"),
+            patch("weight_space_decoder.policy.SO101Policy") as policy,
+            patch.object(SO101Sim, "images", return_value={"wrist": np.zeros((256, 256, 3), dtype=np.uint8)}),
+        ):
+            runner = policy.return_value
+            runner.profile.fps = 30
+            runner.policy.config.chunk_size = 50
+            runner.predict.side_effect = predict
+            directory = Path(tmp)
+            for skill in ("hold", "place"):
+                with self.subTest(skill=skill):
+                    runner.predict.reset_mock()
+                    metadata = {"id": "123", "skill": skill, "scored": True}
+                    (directory / "generate.json").write_text(json.dumps(metadata))
+                    trace = simulate(directory)
+                    record = json.loads((directory / "targets.json").read_text())
+                    self._assert_desktop_motion(record, trace)
+                    self.assertEqual(runner.predict.call_count, 9)
+                    self.assertEqual(trace["scene"]["destination"], "hold" if skill == "hold" else "tray")
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("mujoco") and (ASSETS / "so101.xml").exists(),
+        "Needs the pinned MuJoCo arm",
+    )
+    def test_benchmark_still_defaults_to_three_predictions(self):
+        task = scene_for("Hold the green toy.")
+        with (
+            SyntheticScene(task, 9020304) as sim,
+            patch.object(SyntheticScene, "wrist_image", return_value=np.zeros((256, 256, 3), dtype=np.uint8)),
+            patch("weight_space_decoder.synthetic_rollout.observe", side_effect=self._direct_prediction) as predict,
+        ):
+            (record,) = play(object(), task, [sim])
+            self.assertEqual(sim.fps, 30)
+        self.assertEqual(predict.call_count, 3)
+        for field in ("targets_rad", "states_rad", "object_xyz"):
+            self.assertEqual(len(record[field]), 150)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("mujoco") and (ASSETS / "so101.xml").exists(),
+        "Needs the pinned MuJoCo arm",
+    )
+    def test_trace_uses_measured_poses_and_task_specific_scoring(self):
+        record = dict(demonstration(), clipped_joint_values=0)
+        trace = measured_trace(record, "place")
+        self.assertEqual(trace["fps"], 30)
+        self.assertEqual(len(trace["frames"]), 151)
+        self.assertEqual(len(trace["frames"][0]["gripper"]), 7)
+        np.testing.assert_allclose(trace["frames"][0]["block"][:3], START)
+        np.testing.assert_allclose(trace["frames"][0]["slot"][:2], GOAL)
+        np.testing.assert_allclose(
+            trace["frames"][-1]["block"][:3], record["metrics"]["cube_xyz_m"]
+        )
+        self.assertTrue(trace["success"])
+        self.assertIsNone(
+            measured_trace(dict(record, scored=False), "place")["success"]
+        )
+        self.assertEqual(trace["scene"]["destination"], "tray")
+        self.assertEqual(len(trace["scene"]["parts"]), 6)
+        held = measured_trace(record, "hold")
+        self.assertFalse(held["success"])
+        self.assertEqual([p["body"] for p in held["scene"]["parts"]], ["block"])
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("mujoco") and (ASSETS / "so101.xml").exists(),
+        "Needs the pinned MuJoCo arm",
+    )
+    def test_custom_scene_replay_uses_saved_layout_and_local_geometry(self):
+        def stationary(prompt, seed):
+            task = scene_for(prompt)
+            with SyntheticScene(task, seed) as sim:
+                targets = [sim.state.tolist()] * 150
+                for action in targets:
+                    sim.step(action)
+                record = {
+                    "task": task,
+                    "seed": seed,
+                    "targets_rad": targets,
+                    "metrics": sim.metrics(),
+                    "clipped_joint_values": 0,
+                }
+            trace = measured_trace(record, "direct")
+            self.assertEqual(
+                trace["frames"][0]["block"][:3], record["metrics"]["start_xyz_m"]
+            )
+            self.assertEqual(
+                trace["frames"][-1]["block"][:3], record["metrics"]["object_xyz_m"]
+            )
+            return trace
+
+        prompt = "Place the yellow block beside the green cup."
+        first = stationary(prompt, 9020304)
+        second = stationary(prompt, 9020305)
+        self.assertNotEqual(first["frames"][0]["block"], second["frames"][0]["block"])
+        self.assertEqual(first["scene"]["destination"], "cup")
+        self.assertIsNone(first["success"])
+        self.assertEqual(first["scene"]["parts"][1]["type"], "cylinder")
+        self.assertEqual(first["scene"]["parts"][0]["size"], [0.017, 0.012, 0.012])
+        hold = stationary("Hold the blue screwdriver.", 9020306)
+        self.assertFalse(hold["success"])
+        self.assertNotIn("slot", hold["frames"][0])
+        shaft = hold["scene"]["parts"][1]
+        self.assertEqual(shaft["type"], "capsule")
+        self.assertEqual(shaft["pos"], [0.034, 0, -0.006])
+        np.testing.assert_allclose(shaft["quat"], np.sqrt(0.5) * np.array([1, 0, 1, 0]))
+
+
+class SavedAdapterTests(unittest.TestCase):
+    @staticmethod
+    def prepare(root):
+        run = root / "123"
+        run.mkdir()
+        task = dict(scene_for("Hold the green toy."), scene_id="green-toy-left")
+        metadata = {
+            "id": "123",
+            "skill": "direct",
+            "scene_id": task["scene_id"],
+            "task": task,
+            "scored": True,
+        }
+        (run / "generate.json").write_text(json.dumps(metadata))
+        (run / "adapter.safetensors").write_bytes(b"matching adapter bytes")
+        (run / "simulate.json").write_text("original trace")
+        (run / "targets.json").write_text("original targets")
+        return run, metadata
+
+    def test_check_saved_reuses_its_scene_and_keeps_each_run_separate(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run, metadata = self.prepare(root)
+            source = run / "adapter.safetensors"
+            supplied = root / "chosen downloaded model.safetensors"
+            supplied.write_bytes(source.read_bytes())
+            trace = {"success": True, "fps": 30, "liftCm": 4.1}
+
+            def simulate_saved(directory):
+                self.assertNotEqual(directory, run.resolve())
+                self.assertEqual(
+                    json.loads((directory / "generate.json").read_text()), metadata
+                )
+                self.assertEqual(
+                    (directory / "adapter.safetensors").read_bytes(),
+                    supplied.read_bytes(),
+                )
+                (directory / "targets.json").write_text(
+                    json.dumps({"targets_rad": [[0] * 6] * 450})
+                )
+                return trace
+
+            with (
+                patch.object(desktop, "DESKTOP_ROOT", root),
+                patch.object(desktop, "simulate", side_effect=simulate_saved) as simulate,
+            ):
+                first = desktop.check_saved("123", supplied)
+                second = desktop.check_saved("123", supplied)
+
+            self.assertEqual(simulate.call_count, 2)
+            for result in (first, second):
+                self.assertEqual(result["run_id"], "123")
+                self.assertEqual(result["scene_id"], "green-toy-left")
+                self.assertEqual(result["outcome"], "success")
+                self.assertEqual(result["fps"], 30)
+                self.assertEqual(result["steps"], 450)
+                self.assertEqual(result["peak_lift_cm"], 4.1)
+                trace_path = Path(result["trace_path"])
+                self.assertTrue(trace_path.is_relative_to(root.resolve() / "checks"))
+                self.assertEqual(json.loads(trace_path.read_text()), trace)
+                self.assertEqual(Path(result["targets_path"]).parent, trace_path.parent)
+            self.assertNotEqual(first["trace_path"], second["trace_path"])
+            self.assertNotEqual(first["targets_path"], second["targets_path"])
+            self.assertEqual((run / "simulate.json").read_text(), "original trace")
+            self.assertEqual((run / "targets.json").read_text(), "original targets")
+            self.assertEqual(supplied.read_bytes(), source.read_bytes())
+
+    def test_check_saved_rejects_unmatched_weights_and_invalid_inputs(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.prepare(root)
+            supplied = root / "wrong.safetensors"
+            supplied.write_bytes(b"some other weights")
+            with (
+                patch.object(desktop, "DESKTOP_ROOT", root),
+                patch.object(desktop, "simulate") as simulate,
+            ):
+                for run_id, path in (
+                    ("123", supplied),
+                    ("../123", supplied),
+                    ("１２３", supplied),
+                    ("123", Path("relative.safetensors")),
+                ):
+                    with self.subTest(run_id=run_id, path=path):
+                        with self.assertRaises(ValueError):
+                            desktop.check_saved(run_id, path)
+                simulate.assert_not_called()
+
+    def test_check_saved_cli_rejects_non_numeric_id(self):
+        process = subprocess.run(
+            [
+                sys.executable, "-m", "weight_space_decoder.desktop",
+                "check-saved", "../123", "/unused.safetensors",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(process.returncode, 0)
+        self.assertRegex(process.stderr, r"(?i)(numeric|digits)")
+        self.assertNotIn("Traceback", process.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

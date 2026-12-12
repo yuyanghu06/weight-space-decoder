@@ -1,0 +1,21 @@
+[project]
+name = "weight-space-decoder"
+version = "0.1.0"
+description = "Generate SmolVLA Action Expert LoRA weights from task descriptions"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "torch>=2.7,<3",
+    "safetensors>=0.4.5,<1",
+    "huggingface-hub>=1.31,<3",
+    "transformers>=5.19,<6",
+]
+
+[project.scripts]
+weight-space-decoder = "weight_space_decoder.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["weight_space_decoder*"]

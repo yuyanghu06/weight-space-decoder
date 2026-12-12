@@ -1,0 +1,195 @@
+"""Measure closed-loop task completion for generated and reference SO-101 adapters."""
+
+import argparse
+import json
+from contextlib import ExitStack
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from .adapters import load_adapter, merge_adapter, validate_adapter_header
+from .policy import HIGH, LOW, Profile, SO101Policy
+from .smolvla import smolvla_schema
+from .so101 import JOINTS
+from .synthetic_fit import PROFILE_PATH, digest, observe
+from .synthetic_scene import FPS, FRAMES, WRIST_FRAMES, SyntheticScene
+
+DRAW_SEEDS = tuple(17 + 1000 * i for i in range(8))
+
+
+class AdapterSwap:
+    """Keep one frozen base in memory and always merge onto its original weights."""
+
+    def __init__(self, policy, schema):
+        self.policy = policy
+        self.schema = schema
+        self.originals = []
+        for layer in schema.layers:
+            weight = policy.get_submodule(layer.name).weight
+            self.originals.append((weight, weight.detach().clone()))
+
+    @torch.no_grad()
+    def load(self, path):
+        factors = load_adapter(path, self.schema)
+        for weight, original in self.originals:
+            weight.copy_(original)
+        merge_adapter(self.policy, self.schema, factors)
+
+
+def play(runner, task, scenes, *, frames=FRAMES):
+    """Start the noise streams afresh for each method, shared across its paired starts."""
+    streams = [torch.Generator().manual_seed(seed) for seed in DRAW_SEEDS]
+    records = [
+        {
+            "seed": sim.seed,
+            "initial_rad": sim.state.tolist(),
+            "targets_rad": [],
+            "states_rad": [],
+            "object_xyz": [],
+            "clipped_joint_values": 0,
+        }
+        for sim in scenes
+    ]
+    for start in range(0, frames, 50):
+        wrist = torch.from_numpy(np.stack([sim.wrist_image() for sim in scenes]))
+        state = torch.tensor(
+            np.stack([sim.state for sim in scenes]), dtype=torch.float32
+        )
+        noise = torch.stack([torch.randn(50, 32, generator=rng) for rng in streams])
+        _, predictions = observe(
+            runner, task["command"], state, wrist, noise.expand(len(scenes), -1, -1, -1)
+        )
+        chunks = predictions.mean(1).double().numpy()
+        if chunks.shape != (len(scenes), 50, 6) or not np.isfinite(chunks).all():
+            raise ValueError("Expected finite chunks of 50 six-joint actions")
+        for sim, record, raw in zip(scenes, records, chunks, strict=True):
+            raw = raw[: frames - start]
+            actions = np.clip(raw, LOW, HIGH)
+            record["clipped_joint_values"] += int(np.count_nonzero(actions != raw))
+            record["targets_rad"].extend(actions.tolist())
+            for action in actions:
+                record["states_rad"].append(sim.state.tolist())
+                record["object_xyz"].append(sim.object_xyz.tolist())
+                sim.step(action)
+    for sim, record in zip(scenes, records, strict=True):
+        record["metrics"] = sim.metrics()
+    return records
+
+
+def evaluate(tasks, adapter_root, output, starts, split, device, profile):
+    rows = [json.loads(line) for line in tasks.read_text().splitlines() if line.strip()]
+    selected = [(i, t) for i, t in enumerate(rows) if t["split"] == split]
+    methods = sorted(folder for folder in adapter_root.iterdir() if folder.is_dir())
+    if not selected or not methods or starts < 1:
+        raise ValueError("Need at least one task, method, and starting pose")
+    if len({task["id"] for _, task in selected}) != len(selected):
+        raise ValueError("Each evaluation task needs a unique ID")
+    schema = smolvla_schema(16, full=True)
+    for _, task in selected:
+        for folder in methods:
+            validate_adapter_header(folder / f"{task['id']}.safetensors", schema)
+    settings = Profile.load(profile)
+    if (
+        settings.units != "radians"
+        or settings.fps != FPS
+        or settings.chunk_size != 50
+        or list(settings.cameras) != ["wrist"]
+    ):
+        raise ValueError(
+            "Expected the 30 Hz wrist camera profile with 50-step radian chunks"
+        )
+    output.mkdir(parents=True, exist_ok=False)
+    runner = SO101Policy(settings, device=device, num_steps=1)
+    swap = AdapterSwap(runner.policy, schema)
+    summary = {
+        "split": split,
+        "starts": starts,
+        "device": device,
+        "profile_sha256": digest(profile),
+        "tasks_sha256": digest(tasks),
+        "frames": FRAMES,
+        "fps": FPS,
+        "joint_names": JOINTS,
+        "wrist_frames": WRIST_FRAMES,
+        "draw_seeds": DRAW_SEEDS,
+        "path_mse_rad2_definition": (
+            "Squared difference between the 150 six-joint targets sent to the "
+            "simulator and the scripted path for the same start, averaged over "
+            "frames and joints. Each policy acts on its own wrist images."
+        ),
+        "methods": {
+            folder.name: {"successes": 0, "trials": 0, "clipped_joint_values": 0}
+            for folder in methods
+        },
+        "trials": [],
+    }
+    for index, task in selected:
+        name = task["id"]
+        seeds = [9_000_000 + index * starts + i for i in range(starts)]
+        # Each method sees exactly these initial layouts. Every later observation
+        # comes from its own previous commands, including unsuccessful grasps.
+        with ExitStack() as stack:
+            scenes = [stack.enter_context(SyntheticScene(task, seed)) for seed in seeds]
+            # The script supplies reference labels only. Reset every scene before
+            # prediction and never pass the reference to the policy.
+            references = [np.stack(list(sim.expert_targets())) for sim in scenes]
+            for folder in methods:
+                adapter = folder / f"{name}.safetensors"
+                swap.load(adapter)
+                for sim, seed in zip(scenes, seeds, strict=True):
+                    sim.reset_episode(seed)
+                records = play(runner, task, scenes)
+                trace = output / folder.name / f"{name}.json"
+                trace.parent.mkdir(exist_ok=True)
+                evidence = {
+                    "task": task,
+                    "adapter_sha256": digest(adapter),
+                    "records": records,
+                }
+                trace.write_text(json.dumps(evidence, allow_nan=False) + "\n")
+                totals = summary["methods"][folder.name]
+                for record, reference in zip(records, references, strict=True):
+                    clip = record["clipped_joint_values"]
+                    metrics = record["metrics"]
+                    path_mse = np.square(record["targets_rad"] - reference).mean()
+                    totals["successes"] += int(metrics["success"])
+                    totals["trials"] += 1
+                    totals["clipped_joint_values"] += clip
+                    summary["trials"].append(
+                        {
+                            "method": folder.name,
+                            "id": name,
+                            "group": task["group"],
+                            "seed": record["seed"],
+                            "path_mse_rad2": float(path_mse),
+                            "clipped_joint_values": clip,
+                            "trace": str(trace.relative_to(output)),
+                            "success": metrics["success"],
+                            "metrics": metrics,
+                        }
+                    )
+                count = sum(r["metrics"]["success"] for r in records)
+                print(f"{folder.name} {name} {count}/{starts}", flush=True)
+    for method, totals in summary["methods"].items():
+        totals["path_mse_rad2"] = (
+            sum(t["path_mse_rad2"] for t in summary["trials"] if t["method"] == method)
+            / totals["trials"]
+        )
+    (output / "summary.json").write_text(
+        json.dumps(summary, indent=2, allow_nan=False) + "\n"
+    )
+    print(json.dumps(summary["methods"]), flush=True)
+    return summary
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ("tasks", "adapter_root", "output"):
+        parser.add_argument(arg, type=Path)
+    parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
+    parser.add_argument("--starts", type=int, default=3)
+    parser.add_argument("--device", choices=("cpu", "mps", "cuda"), default="cpu")
+    parser.add_argument("--split", choices=("train", "val", "test"), default="test")
+    torch.set_num_threads(4)
+    evaluate(**vars(parser.parse_args()))

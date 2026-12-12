@@ -1,0 +1,123 @@
+#saved-guide {
+  position: absolute;
+  top: 58px;
+  right: 24px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  background: #fffc;
+}
+
+body[data-screen="handoff"] #field { opacity: .025; }
+
+#handoff {
+  padding: 105px 24px 30px;
+  overflow: auto;
+}
+
+.handoff-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  width: min(720px, 100%);
+  height: min(568px, 100%);
+  min-height: min(100%, 320px);
+  margin: auto;
+  padding: clamp(18px, 4vw, 38px);
+  border-radius: 30px;
+}
+
+.handoff-header, .handoff-actions { flex: none; }
+
+#handoff-title {
+  margin: 0;
+  font-size: clamp(24px, 4.1vw, 38px);
+  line-height: 1.07;
+  font-weight: 580;
+  letter-spacing: -.049em;
+  text-wrap: balance;
+}
+
+#handoff-title:focus { outline: none; }
+
+.handoff-location {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 14px 0 0;
+  color: #56564c;
+  font-size: 13px;
+}
+
+#handoff-path {
+  color: #33342e;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+#handoff-prompt {
+  flex: 1;
+  display: block;
+  width: 100%;
+  min-height: 68px;
+  resize: none;
+  border: 1px solid #4c4a3522;
+  border-radius: 17px;
+  padding: 15px 16px;
+  box-shadow: inset 0 1px 5px #534e3810;
+  background: #fff9;
+  color: #32332c;
+  font: 13px/1.62 ui-monospace, Menlo, monospace;
+  -webkit-user-select: text;
+  user-select: text;
+  scrollbar-color: #bdbbb0 transparent;
+}
+
+#handoff-prompt:focus-visible {
+  outline: 2px solid #a3b2c2;
+  outline-offset: 2px;
+}
+
+.handoff-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+}
+
+#copy-status {
+  margin: 0;
+  text-align: right;
+  font-size: 13px;
+  color: #535449;
+}
+
+#copy-prompt {
+  flex: none;
+  height: 44px;
+  background: #000;
+}
+
+#copy-prompt:hover:enabled { background: #181818; }
+
+@media (max-width: 540px), (max-height: 610px) {
+  #handoff { padding: 74px 14px 14px; }
+  body[data-screen="handoff"] #back { top: 25px; left: 14px; }
+  .handoff-panel { gap: 15px; border-radius: 23px; }
+  #handoff-prompt { padding: 11px 12px; }
+}
+
+@media (max-height: 410px) {
+  #handoff { padding-top: 59px; padding-bottom: 8px; }
+  body[data-screen="handoff"] #back { top: 11px; }
+  .handoff-panel { height: auto; min-height: 0; padding: 12px; gap: 9px; }
+  #handoff-title { font-size: 21px; }
+  .handoff-location { margin-top: 8px; gap: 3px; }
+  #handoff-path { font-size: 11px; line-height: 1.35; }
+  #handoff-prompt { flex: 0 1 74px; }
+  #copy-prompt { height: 40px; }
+}
