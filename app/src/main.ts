@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { agentPrompt, type SavedDownload } from "./agentPrompt";
+import { firstLaunch } from "./intro";
 import { landscape } from "./landscape";
 import { drawField, drawNetwork } from "./network";
 import type { Trace, mountPreview } from "./viewer";
@@ -60,6 +61,8 @@ function show(screen: Screen) {
 function showError(reason: unknown) {
   error.textContent = reason instanceof Error ? reason.message : String(reason);
 }
+
+firstLaunch(() => show("start"));
 
 prompt.addEventListener("input", () => {
   generate.disabled = !prompt.value.trim();

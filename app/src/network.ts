@@ -2,7 +2,7 @@
 export function drawNetwork(network: HTMLElement) {
   const radius = 16.2;
   network.style.setProperty("--diameter", `${200 * radius / 540}%`);
-  const layers = [5, 5, 5, 5, 3].map((count, column) =>
+  const layers = [3, 5, 5, 5, 3].map((count, column) =>
     Array.from({ length: count }, (_, row) => ({
       x: 30 + column * 120,
       y: 120 + (row - (count - 1) / 2) * 48,

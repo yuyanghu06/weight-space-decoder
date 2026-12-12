@@ -1,6 +1,6 @@
 # Weight Space Decoder for Mac
 
-[Open the local app](src-tauri/target/release/bundle/macos/Weight%20Space%20Decoder.app). Enter “Pick up the red cube and hold it” or “Put the red cube in the right tray”. Press Return once. The app generates the weights and runs the simulator locally. The result shows the first frame. Play in the lower right runs the recording inside the preview. Click the rest of the image to fill the window. The arrow or Escape returns to the preview and pauses the recording. The simulation runs for 450 actions at 30 Hz and reads a new wrist image every 50 actions.
+[Open the local app](src-tauri/target/release/bundle/macos/Weight%20Space%20Decoder.app). On first launch, six short lines type onto an eggshell screen. Press any key after the final question to reveal the landscape. The app remembers completion on this Mac. Enter “Pick up the red cube and hold it” or “Put the red cube in the right tray”. Press Return once. The app generates the weights and runs the simulator locally. The result shows the first frame. Play in the lower right runs the recording inside the preview. Click the rest of the image to fill the window. The arrow or Escape returns to the preview and pauses the recording. The simulation runs for 450 actions at 30 Hz and reads a new wrist image every 50 actions.
 
 Download opens a native save dialog. Choose a new filename ending in `.safetensors`. The next page shows the saved path and a prompt you can copy to a local coding agent. Use the document button on the start screen to reopen the most recent guide. The app remembers that path and starts the next save in the same folder. The guide uses `weight_space_decoder.desktop check-saved` to verify the file and simulate it again with the original scene and command. The new outputs stay separate from the original run.
 
@@ -28,6 +28,6 @@ npm run tauri -- build --bundles app
 open "src-tauri/target/release/bundle/macos/Weight Space Decoder.app"
 ```
 
-For development use `npm run tauri -- dev`. The [interface](src/info.md) uses the [Rust commands](src-tauri/info.md). Running Vite alone previews the page without access to those commands.
+For development use `npm run tauri -- dev` to open the prompt directly. Run `VITE_SHOW_INTRO=1 npm run tauri -- dev` to replay the intro on every development launch or reload. This flag does not change the saved setting in the release app. The [interface](src/info.md) uses the [Rust commands](src-tauri/info.md). Running Vite alone previews the page without access to those commands.
 
 Each request gets its own .runs/desktop subfolder. It contains the original text, generated adapter, run metadata and logs. Simulation adds the predicted joint angles and the measured arm, cube and tray positions. Replays read the measured positions.
