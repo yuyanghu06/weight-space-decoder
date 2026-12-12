@@ -9,7 +9,9 @@ export function drawNetwork(network: HTMLElement) {
     })),
   );
   network.innerHTML = layers.map((layer, i) => {
-    const links = layer.flatMap((from) => (layers[i + 1] ?? []).map((to) => {
+    // Each column owns its incoming paths, so the moving light ends at the
+    // neurons that are lit. The input column has no incoming connections.
+    const links = (layers[i - 1] ?? []).flatMap((from) => layer.map((to) => {
       const dy = to.y - from.y;
       const inset = radius / Math.hypot(120, dy);
       return `M${from.x + 120 * inset} ${from.y + dy * inset}L${to.x - 120 * inset} ${to.y - dy * inset}`;
@@ -30,7 +32,7 @@ export function drawNetwork(network: HTMLElement) {
 
   // Only start the next column once the current glass has faded back
   // to rest. One neuron in the column keeps time for the whole group.
-  const columns = network.querySelectorAll(".network-layer");
+  const columns = network.querySelectorAll(".network-layer:not(:first-child)");
   columns.forEach((group, i) => {
     const first = group.querySelector<HTMLElement>(".neuron")!;
     first.addEventListener("animationend", (event) => {
