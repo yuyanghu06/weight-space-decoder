@@ -13,3 +13,5 @@ network.ts draws the waiting animation and the faint ribbon behind the finished 
 The landscape uses one animation clock for clouds.ts, tree.ts and wildlife.ts. The tree moves from the branches upward, with the roots fixed. The two deer graze on the right and three birds cross the sky. The photo, canopy and clouds have a fixed 8-pixel blur. The animals use a softer 3 to 5 pixel blur based on window width. It stays constant as they move. Reduce Motion keeps the scene still. The loop also stops when the app leaves the prompt or the window is hidden. The two loading captions shine over two seconds and immediately repeat.
 
 The setup page uses handoff.css for layout and agentPrompt.ts to build a copyable prompt with the actual file path, project, run and scene. Back returns to the preview or to the start screen if the guide was reopened.
+
+Only scored simulations show an outcome badge in the expanded viewer. A missing score leaves the scene clear. This affects display only.

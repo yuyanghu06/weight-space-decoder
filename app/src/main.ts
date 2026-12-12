@@ -191,9 +191,10 @@ test.addEventListener("click", async () => {
   back.disabled = true;
   try {
     const successLabel = { hold: "Cube held", place: "Cube placed", direct: "Task complete" };
-    outcome.textContent = trace.success === null
-      ? "Unscored"
-      : trace.success ? successLabel[model.skill] : "Task incomplete";
+    outcome.hidden = trace.success === null;
+    if (!outcome.hidden) {
+      outcome.textContent = trace.success ? successLabel[model.skill] : "Task incomplete";
+    }
     show("simulation");
     const { mountViewer } = await import("./viewer");
     disposeViewer = await mountViewer(stage, trace);
