@@ -126,7 +126,7 @@ The starting checkpoint competes with the later ones. In the example, every 48 u
 
 For an update with one task from each family, use `--tasks-per-update 6`. Each of the six contributes one sixth of its gradient before clipping and taking one optimizer step. The number in `--check-every` still counts individual examples, so use a multiple of six. During specialist training, `grasp_scale train --prefetch` can collect the next layout while the current model trains.
 
-The optional `grasp_probe` command takes the text generator out of the update and fits only the 32 scores per matrix for one training task at a time. This checks whether the saved directions can express a better grasp. Its results cannot establish whether the generator understands a new description.
+The optional `grasp_probe` command takes the text generator out of the update and fits only the scores per matrix for one training task at a time. This checks whether the saved directions can express a better grasp. Its results cannot establish whether the generator understands a new description.
 
 ## Reward the outcome and test the selected weights
 
@@ -239,14 +239,41 @@ The [movement-trained checkpoint](https://huggingface.co/yuyanghu06/weight-space
 
 ## Learning from corrections on training settings
 
-The following optional step uses the scores and simulation traces from a completed `grasp_probe` run. Use the exact checkpoint that produced the probe. Each selected training prompt has a prediction and a version adjusted to match recorded actions. Compare both on the same starts. Use the adjusted version only if the average squared error in the recorded movements fell and completions did not fall. Otherwise keep the original prediction as its target. The other admitted training prompts have a smaller penalty for moving away from their original predictions.
+The unchanged 96-score generator finished **44/72 trials on training settings**. We took four settings per family, adjusted the scores separately for each prompt using ten ordinary demonstrations and ten updates, then compared both versions on three identical starts per setting. Both learning rates used the same 240 recordings and the same 50-action interval.
+
+| Scores used | Both jaws touched | Lifted 3 cm | Finished | Gained over unchanged | Lost from unchanged |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Unchanged | 68/72 | 65/72 | 44/72 | — | — |
+| Adjusted at 0.05 | 38/72 | 31/72 | 21/72 | 8 | 31 |
+| Adjusted at 0.005 | 70/72 | 67/72 | 45/72 | 8 | 7 |
+
+The smaller adjustment gained one completion overall. Only one prompt and its three starts overlapped the earlier five-task 32-score probe. The recordings and update counts also differed, so the two probes cannot isolate the effect of using more scores.
+
+We then trained only the part of the generator that turns a plan into scores. A prompt supplied corrected scores only if movement error fell and completions held steady or rose. The other selected prompts kept their original scores. A smaller penalty discouraged changes on the remaining 168 training prompts.
+
+| Score learning rate | Corrected prompts | Generator learning rate | Validation at step 0 | Step 25 | Step 50 | Step 75 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.05 | 8/24 | 0.001 | 3/18 | 1/18 | 2/18 | 0/18 |
+| 0.005 | 20/24 | 0.0001 | 3/18 | 2/18 | 3/18 | 2/18 |
+
+**Neither correction run beat the unchanged generator.** At step 50 the second run tied on completions and gained only 0.00086 in mean reward, below the required 0.01. The separate [mixed arm run](#testing-the-movement-objective) with the 96-score generator finished 2, 2, 2 and 1 of 18 validation trials at steps 0, 48, 96 and 144. It also kept step zero. Test tasks stayed separate.
+
+To repeat both correction runs, use the 96-score `supervised.pt` from epoch 25 and its matching `space` directory in `$D/generator96`. Reuse the 24 IDs from the comparison above and the ordinary variant recordings. Each fit must use the exact checkpoint that produced its probe.
 
 ```bash
-python -m weight_space_decoder.grasp_distill "$A" "$E" "$G/supervised.pt" "$D/probe50" "$G/distilled.pt" \
-  --profile "$P" --scratch "$D/scratch" --device cuda --batch-size 24 --regularizer .1
+G96="$D/generator96"
+read -r -a probe_ids < <(python -c 'import json, sys; print(*json.load(sys.stdin)["selected_ids"])' < "$D/compare/summary.json")
+for rates in '.05 .001' '.005 .0001'; do
+  read -r rate fit_rate <<< "$rates"
+  python -m weight_space_decoder.grasp_probe "$A" "$E" "$G96/supervised.pt" "$D/probe96-$rate" \
+    --task "${probe_ids[@]}" --profile "$P" --device cuda --normal-root "$D/examples/normal" \
+    --actions-per-observation 50 --starts 3 --steps 10 --view-count 2 --noise-draws 2 \
+    --lr "$rate" --focus 2 --seed 17
+  python -m weight_space_decoder.grasp_distill "$A" "$E" "$G96/supervised.pt" \
+    "$D/probe96-$rate" "$G96/distilled-$rate.pt" --profile "$P" --scratch "$D/scratch" \
+    --device cuda --batch-size 24 --regularizer .1 --lr "$fit_rate" --check-every 25 --patience 3
+done
 ```
-
-Only the part that turns the plan into layer scores is updated. The text encoder and planner remain frozen. Selection uses validation tasks. The test tasks stay separate.
 
 ## Continuing a weak specialist
 

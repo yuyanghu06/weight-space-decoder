@@ -83,7 +83,16 @@ class Monitor:
 
 def run(stage, accepted, source, output, profile, device, scratch, deadline=None, decoder_width=None,
         grasp_focus=False, actions_per_observation=50, basis_width=32, plan_retention=0.0, retain_gripper=False,
-        aligned_refresh=False):
+        aligned_refresh=False, exploration_scale=None, reinforcement_lr=None):
+    tuning = {
+        name: value for name, value in (
+            ("exploration_scale", exploration_scale), ("reinforcement_lr", reinforcement_lr),
+        ) if value is not None
+    }
+    if tuning and stage != "reinforced":
+        raise ValueError("Set exploration scale and reinforcement learning rate only for reinforcement")
+    if any(not math.isfinite(value) or value <= 0 for value in tuning.values()):
+        raise ValueError("Exploration scale and reinforcement learning rate must be finite and positive")
     rollout = observation_options(actions_per_observation, plan_retention, retain_gripper, aligned_refresh)
     if basis_width not in BASIS_WIDTHS:
         raise ValueError("Choose a basis width of 32, 64 or 96")
@@ -111,11 +120,17 @@ def run(stage, accepted, source, output, profile, device, scratch, deadline=None
               size="billion", hints=source / "text.pt", warm=None, encoder_steps=None,
               monitor=monitor, decoder_width=decoder_width)
     else:
+        monitor.summary.update(tuning)
+        overrides = {
+            argument: tuning[name] for argument, name in (
+                ("sigma", "exploration_scale"), ("lr", "reinforcement_lr"),
+            ) if name in tuning
+        }
         if grasp_focus:
             monitor.summary.update(grasp_focus=True, actions_per_observation=actions_per_observation)
         reinforce(supervised, accepted, capabilities, vectors, checkpoint, steps=None, starts=2,
                   device=device, profile=profile, tasks=tasks, monitor=monitor,
-                  grasp_focus=grasp_focus, **rollout)
+                  grasp_focus=grasp_focus, **rollout, **overrides)
     return monitor.summary
 
 
@@ -132,6 +147,8 @@ if __name__ == "__main__":
                         help="Maximum coefficients per layer in supervised training")
     parser.add_argument("--decoder-width", type=int, help="Opt-in wider layer codes for supervised training")
     parser.add_argument("--grasp-focus", action="store_true", help="Use the grasp-focused reinforcement reward")
+    parser.add_argument("--exploration-scale", type=float, help="Gaussian perturbation scale for paired reinforcement trials")
+    parser.add_argument("--reinforcement-lr", type=float, help="Learning rate for reinforcement updates")
     parser.add_argument("--actions-per-observation", type=int, choices=OBSERVATION_INTERVALS, default=50,
                         help="Actions before each new wrist image in validation and reinforcement")
     add_plan_arguments(parser)
