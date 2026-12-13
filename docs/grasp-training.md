@@ -26,7 +26,7 @@ We repeated the reconstruction step using more scores for each matrix. This uses
 | 64 | 66/72 | 62/72 | 36/72 | 14 | 13 |
 | 96 | 70/72 | 70/72 | 43/72 | 15 | 7 |
 
-Each gain or loss compares the exact same scene and start. To repeat the last row after running the comparison below, run `python -m weight_space_decoder.grasp_basis "$A" "$E" "$D/compare" "$D/basis96" --width 96 --profile "$P" --device cuda`. Use `--basis-width 96` when training a fresh generator to predict that many scores.
+Each gain or loss compares the exact same scene and start. To repeat the last row after running the comparison below, run `python -m weight_space_decoder.grasp_basis "$A" "$E" "$D/compare" "$D/basis96" --width 96 --profile "$P" --device cuda`. For a 96-score generator, use a fresh output directory and replace `--decoder-width 64` in the supervised command below with `--basis-width 96`. The decoder then uses 96 values as well.
 
 ## Separate three sources of error
 
@@ -194,3 +194,30 @@ python -m weight_space_decoder.grasp_probe "$A" "$E" "$R/generator/supervised.pt
 The fresh wider generator has 1,014,589,440 trainable parameters. The encoder stopped after 580 updates and the planner after 1,800, including 100 with hints. The best weight-matching checkpoint completed 1/18 validation trials at update 125. Training stopped at 200. With the 50-action interval, the next stage backpropagated errors in demonstrated actions through the frozen robot model. Its first three checks at 48, 96, and 144 examples scored 1, 0 and 0 successes. The original checkpoint won the tie on reward. The action gradient at the output scores was on average 246–366 times the size of the weight gradient over these intervals. That imbalance motivates testing a smaller multiplier and averaging updates across tasks.
 
 With the same five tasks and a fresh prediction every ten actions, task-specific fitting lowered average error in the recorded joint movements on every task. Neither version ever made contact with both jaws in the 15 trials. Lower joint error alone did not establish that the grasp worked.
+
+## Testing the movement objective
+
+The [32-score generator](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-32-supervised) is available with its matching reconstruction files. We compared four ways of updating it on the 1,920 training layouts with approved anchors. Each layout has one ordinary and one recovery recording. The experiments sampled from those recordings. They did not train 1,920 new models.
+
+| Training run | Examples processed | Selected example | Validation completions | Lifts at selection |
+| --- | ---: | ---: | ---: | ---: |
+| Full 50-action prediction, including recovery | 144 | 0 | 1/18 | 4/18 |
+| New prediction every 10 actions | 144 | 0 | 0/18 | 0/18 |
+| Arm corrections every 10 actions with original grip timing | 336 | 192 | 1/18 | 6/18 |
+| Average six ordinary examples per update | 576 | 0 | 1/18 | 4/18 |
+
+Example zero means the unchanged starting model with the indicated camera timing. The mixed arm run used `--actions-per-observation 10 --plan-retention .9 --retain-gripper --anchor-weight 1`. It learned from both the original plan and the refreshed predictions. At the selected update the arm moved a screwdriver into a box once. Neither of the other two starts for that task succeeded.
+
+For the last row, omit `--recovery-root`, use `--behavior-weight .24 --tasks-per-update 6 --check-every 192` and keep the 50-action interval. This produced 96 optimizer updates in total. The mean ratio between action and weight gradient magnitudes fell to 1.06–1.23 across the three intervals. This fixed the numerical imbalance without improving completions.
+
+## Starting additional specialists
+
+For a new layout, `grasp_scale train` can start with the full adapter for the original setting. Provide the original training folder and accepted manifest with their matching receipts. Each accepted anchor must have the same skill, command and working side. A layout without a passing specialist starts from its original fit. Each round uses five starts and the same four-of-five requirement.
+
+```bash
+python -m weight_space_decoder.grasp_scale train --pool "$D/pool" --source-root "$E" \
+  --initial-manifest "$A" --profile "$P" --output "$D/extra" --scratch "$D/scratch" \
+  --offset 24 --limit 24 --normal 32 --recovery 18 --epochs 2 --batch-size 10 \
+  --actions-per-observation 50 --retry-epochs 3 --retry-lr 0.000003 --keep-pending \
+  --prefetch --device cuda
+```

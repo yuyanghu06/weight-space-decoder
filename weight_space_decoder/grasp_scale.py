@@ -8,6 +8,7 @@ from hashlib import sha256
 import json
 from multiprocessing import get_context
 from pathlib import Path
+import re
 import shutil
 from tempfile import TemporaryDirectory
 import time
@@ -17,16 +18,17 @@ from safetensors import safe_open
 from safetensors.torch import load, load_file, save
 import torch
 
-from .adapters import save_adapter
-from .full_adapter import FullAdapterSwap
+from .adapters import AdapterSchema, save_adapter, validate_adapter_header
+from .full_adapter import FULL_RANK, FullAdapterSwap
 from .grasp_fit import evaluate, train
 from .grasp_recovery import RecoveryScene, run_dense_episode, run_recovery_episode
+from .grasp_variants import eligible
 from .multilayer import LEARNING_RATE
 from .multilayer_evaluate import safe_name
 from .multilayer_study import MIN_SUCCESSES, TRIALS, atomic_write, digest, indexed, read_rows, save_json
 from .policy import Profile, SO101Policy
-from .smolvla import smolvla_schema
-from .synthetic_baseline import ADAPTER_RANK
+from .smolvla import BASE_MODEL, BASE_REVISION, smolvla_schema
+from .synthetic_baseline import ADAPTER_RANK, PRODUCTION_EPISODES
 from .synthetic_fit import PROFILE_PATH
 from .synthetic_scene import SyntheticScene
 
@@ -39,7 +41,95 @@ RETRY_SCREEN_START = 81_100_000
 NEXT_TASK_BYTES = 100_000_000
 
 
-def initial_adapter(task, sources, source_root, profile_hash, folder):
+def _anchor_location(folder, relative, name):
+    """Resolve combined and retry manifests to the directory owning the receipt."""
+    index = relative.parts.index("adapters")
+    prefix = relative.parts[:index]
+    local = Path(*relative.parts[index:])
+    if ".." not in relative.parts:
+        return folder.joinpath(*prefix), local
+
+    # multilayer_retry carries forward earlier winners relative to retries/round-N.
+    # The original study either owns retries/ or sits next to it as study/.
+    pattern = r"round-([1-9][0-9]*)"
+    current = re.fullmatch(pattern, folder.name)
+    if folder.parent.name != "retries" or not current:
+        raise ValueError(f"Invalid retry manifest location: {folder}")
+    if prefix in (("..", ".."), ("..", "..", "study")) and len(local.parts) == 2:
+        base = folder.parent.parent.joinpath(*prefix[2:])
+    elif (len(prefix) == 2 and prefix[0] == ".." and (prior := re.fullmatch(pattern, prefix[1]))
+          and int(prior[1]) < int(current[1]) and len(local.parts) == 3
+          and local.parts[1].startswith(f"{name}-")):
+        base = folder.parent / prefix[1]
+    else:
+        raise ValueError(f"Invalid earlier specialist path: {relative}")
+    expected = folder.parent.parent.resolve() / base.relative_to(folder.parent.parent)
+    receipt = Path("tasks") / f"{name}.json"
+    if ((folder / relative).resolve() != expected / local or (base / receipt).resolve() != expected / receipt):
+        raise ValueError(f"Earlier specialist or evidence outside its training directory: {name}")
+    return base, local
+
+
+def qualified_anchors(tasks, sources, source_root, manifest, config):
+    """Bind every candidate to its actual training anchor, never a neighboring task."""
+    if source_root is None:
+        raise ValueError("--initial-manifest requires --source-root with the original training fits")
+    source_tasks = source_root / "tasks.jsonl"
+    source_caps = source_root / "capabilities.jsonl"
+    originals = read_rows(source_tasks)
+    by_id = indexed(originals)
+    capabilities = indexed(read_rows(source_caps))
+    accepted = read_rows(manifest)
+    # Validate the command, skill, side and training split even for variants
+    # without an accepted anchor. Their fallback must match the original fit.
+    eligible(tasks, originals, accepted)
+    prior = indexed(accepted)
+    config.update(accepted_manifest_sha256=digest(manifest), source_tasks_sha256=digest(source_tasks),
+                  source_capabilities_sha256=digest(source_caps))
+    candidates = {}
+    for name in {task["anchor_id"] for task in tasks}:
+        original, cap, fit = by_id[name], capabilities[name], sources[name]
+        if (cap != dict(original, capability_description=cap["capability_description"])
+                or any(fit.get(k) != v for k, v in original.items())
+                or fit["profile_sha256"] != config["profile_sha256"]
+                or fit["episodes"] != PRODUCTION_EPISODES
+                or fit["adapter"] != f"adapters/{name}.safetensors"):
+            raise ValueError(f"Original fit does not match training inputs: {name}")
+        if name not in prior:
+            continue
+        row = prior[name]
+        relative = Path(row["adapter"])
+        if (any(row.get(k) != v for k, v in cap.items())
+                or type(row["successes"]) is not int or type(row["trials"]) is not int
+                or row["trials"] != TRIALS or not MIN_SUCCESSES <= row["successes"] <= TRIALS
+                or relative.is_absolute() or "adapters" not in relative.parts
+                or relative.name != f"{name}.safetensors"):
+            raise ValueError(f"Invalid accepted anchor: {name}")
+        origin = dict(type="qualified_training_specialist", id=name, adapter_sha256=row["adapter_sha256"],
+                      fit_adapter_sha256=fit["adapter_sha256"], successes=row["successes"], trials=row["trials"])
+        base, local = _anchor_location(manifest.parent, relative, name)
+        evidence = base / "tasks" / f"{name}.json"
+        if not evidence.is_file():
+            raise ValueError(f"Missing accepted training evidence: {evidence}")
+        result = json.loads(evidence.read_text())
+        trial = result["multilayer"]
+        expected = {
+            "profile_sha256": config["profile_sha256"], "fit_manifest_sha256": config["initial_manifest_sha256"],
+            "tasks_sha256": config["source_tasks_sha256"], "capabilities_sha256": config["source_capabilities_sha256"],
+            "original_adapter_sha256": fit["adapter_sha256"], "episode_sha256": fit["episode_sha256"],
+        }
+        if (result["id"] != name or Path(result["adapter"]) != local
+                or any(result["inputs"].get(k) != v for k, v in expected.items())
+                or any(trial[k] != row[k] for k in ("successes", "trials", "adapter_sha256"))
+                or trial["merged_coverage"]["initial_adapter_sha256"] != fit["adapter_sha256"]
+                or result["training"]["changed_layers"] != 300):
+            raise ValueError(f"Accepted anchor disagrees with its original training evidence: {name}")
+        origin["result_sha256"] = digest(evidence)
+        candidates[name] = base / local, origin
+    return candidates
+
+
+def initial_adapter(task, sources, source_root, profile_hash, folder, qualified=None):
     if source_root is None:
         # full_inject fills the missing A directions with its usual seeded
         # initialization. Zero B makes the starting policy exactly the base.
@@ -54,6 +144,20 @@ def initial_adapter(task, sources, source_root, profile_hash, folder):
             or source["adapter"] != f"adapters/{source['id']}.safetensors"
             or source["profile_sha256"] != profile_hash or digest(path) != source["adapter_sha256"]):
         raise ValueError(f"Invalid training-only initialization: {source['id']}")
+    if qualified and source["id"] in qualified:
+        path, origin = qualified[source["id"]]
+        if digest(path) != origin["adapter_sha256"]:
+            raise ValueError(f"Accepted adapter checksum mismatch: {source['id']}")
+        with safe_open(path, framework="pt", device="cpu") as handle:
+            metadata = handle.metadata() or {}
+        if "schema" not in metadata:
+            raise ValueError(f"Missing full-policy schema: {source['id']}")
+        schema = AdapterSchema.from_dict(json.loads(metadata["schema"]))
+        if (schema.base_model != BASE_MODEL or schema.base_revision != BASE_REVISION
+                or len(schema.layers) != 305 or any(layer.rank != FULL_RANK for layer in schema.layers)):
+            raise ValueError(f"Expected a pinned full-policy rank-32 adapter: {source['id']}")
+        validate_adapter_header(path, schema)
+        return path, origin
     return path, {"type": "related_training_fit", "id": source["id"], "adapter_sha256": source["adapter_sha256"]}
 
 
@@ -320,7 +424,7 @@ def verify_rounds(result, task, output, config):
 
 def run(pool, source_root, output, scratch, profile, offset, limit, normal, recovery, epochs,
         batch_size, focus, device, max_bytes, *, actions_per_observation=10, retry_epochs=0, retry_lr=None,
-        keep_pending=False, prefetch=False):
+        keep_pending=False, prefetch=False, initial_manifest=None):
     tasks, caps = read_pool(pool)
     if (min(limit, normal, recovery, epochs, batch_size) < 1 or max(normal, recovery) > 500
             or offset < 0 or offset + limit > len(tasks) or not np.isfinite(focus) or focus < 1):
@@ -346,6 +450,8 @@ def run(pool, source_root, output, scratch, profile, offset, limit, normal, reco
         config.update(retry_epochs=retry_epochs, retry_lr=LEARNING_RATE if retry_lr is None else retry_lr)
     if keep_pending:
         config["keep_pending"] = True
+    selected = tasks[offset:offset + limit]
+    qualified = qualified_anchors(selected, sources, source_root, initial_manifest, config) if initial_manifest else {}
     for folder in ("tasks", "parts", "traces"):
         (output / folder).mkdir(parents=True, exist_ok=True)
     scratch.mkdir(parents=True, exist_ok=True)
@@ -358,7 +464,6 @@ def run(pool, source_root, output, scratch, profile, offset, limit, normal, reco
     pending = [] if keep_pending else None
     reason = "complete"
     completed = 0
-    selected = tasks[offset:offset + limit]
     if {p.stem for p in (output / "tasks").glob("*.json")} - {t["id"] for t in selected}:
         raise ValueError("Cannot shrink an existing output range")
     used = sum(p.stat().st_size for p in output.rglob("*") if p.is_file())
@@ -371,6 +476,10 @@ def run(pool, source_root, output, scratch, profile, offset, limit, normal, reco
             if resumed:
                 result = json.loads(receipt.read_text())
                 verify_rounds(result, task, output, config)
+                if initial_manifest and "initialization" in result:
+                    _, expected = initial_adapter(task, sources, source_root, config["profile_sha256"], scratch, qualified)
+                    if result["initialization"] != expected:
+                        raise ValueError(f"Changed specialist initialization: {name}")
                 if result["status"] in ("accepted", "pending"):
                     part = result["compact" if result["status"] == "accepted" else "pending"]
                     if (digest(output / part["part"]) != part["part_sha256"]
@@ -394,7 +503,8 @@ def run(pool, source_root, output, scratch, profile, offset, limit, normal, reco
                         "normal": normal_record, "recovery": fix_record,
                     }
                     if len(normal_paths) == normal and len(fixes) == recovery:
-                        initial, origin = initial_adapter(task, sources, source_root, config["profile_sha256"], work)
+                        initial, origin = initial_adapter(task, sources, source_root, config["profile_sha256"],
+                                                         work, qualified)
                         if runner is None:
                             runner = SO101Policy(settings, device=device, num_steps=1)
                             swap = FullAdapterSwap(runner.policy)
@@ -442,6 +552,8 @@ def main():
     fit = modes.add_parser("train", help="Collect and train one setting at a time")
     fit.add_argument("--pool", type=Path, required=True, help="New tasks.jsonl and capabilities.jsonl directory")
     fit.add_argument("--source-root", type=Path, help="Legacy training fits, omit to start from unchanged base")
+    fit.add_argument("--initial-manifest", type=Path,
+                     help="Use qualified full specialists from accepted.jsonl, falling back to each anchor's fit")
     fit.add_argument("--output", type=Path, required=True)
     fit.add_argument("--scratch", type=Path, required=True)
     fit.add_argument("--profile", type=Path, default=PROFILE_PATH)
