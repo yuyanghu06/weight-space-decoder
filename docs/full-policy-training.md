@@ -2,6 +2,53 @@
 
 The desktop app uses v3. This experiment starts a separate generator from random weights. The command for training the generator takes no parent checkpoint. The existing SmolVLA robot policy and the text encoder remain fixed. V3 exports appear only in the final comparison.
 
+## December 12 results
+
+**Neither stage completed any of the 30 held-out trials.** The desktop app stays on [v3](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/v3). V3 also completed none here. Its earlier two successful reference demos only show how it handles those particular settings.
+
+We initialized the 1,012,467,605-parameter generator from scratch and trained on 192 qualifying specialist LoRAs. The weight encoder leveled off at 520 updates. Planning and layer prediction leveled off at 1,300 updates, including 100 with scene hints. Both later stages stopped after three consecutive validation checks with no meaningful improvement. Neither used a fixed epoch count or hit a spending deadline.
+
+| Stage | Last update | Selected update | Validation completions | Mean reward at selection |
+| --- | ---: | ---: | ---: | ---: |
+| [Weight matching](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/full-1b-supervised) | 150 | 75 | 1/18 | −0.7888 |
+| [Reinforcement learning](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/full-1b-rl) | 48 | 12 | 1/18 | −0.7969 |
+
+Both checkpoints completed the same validation attempt, moving a purple cube into a brown box on the right. Weight error fell from 0.6059 at update 75 to 0.6014 at update 150 while validation completions fell to zero. Reinforcement tried 48 distinct training settings, eight per family. It rewarded all 39 successful attempts and penalized all 153 misses. One pair of plans tied, so 47 of 48 rounds changed the generator.
+
+### Where the test failed
+
+We used five starts for each of six held-out settings. Every method got the same layouts, commands and 150-action limit. Contact means both jaws touched the object at once. A lift requires both jaws to be in contact while the object is at least 3 cm above its starting height.
+
+| Method | Contact | Lift | Completed |
+| --- | ---: | ---: | ---: |
+| Weight matching | 5/30 | 1/30 | 0/30 |
+| After reinforcement | 6/30 | 0/30 | 0/30 |
+| Weight matching with unrelated descriptions | 10/30 | 1/30 | 0/30 |
+| Mean weights | 18/30 | 7/30 | 0/30 |
+| Original v3 | 0/30 | 0/30 | 0/30 |
+
+The main failure occurred before placement. The reinforced policy missed a two-jaw grasp in 24 trials. In the other six it never lifted the object high enough while grasping it. Even the mean weights lifted more often. This small test gives no evidence that the generator can reliably turn a new description into the requested skill.
+
+The [dataset and trial records](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/tree/full-policy) include the demonstrations, selected LoRAs, training histories, rewards and saved simulation traces. A worker reset after the first five test runs. We restored the frozen checkpoints, reproduced all four export manifests byte for byte and resumed the missing trials. The final audit checked all 150 test attempts across the five methods against their saved starts and traces. These are simulated results. No physical arm was involved.
+
+### Which LoRAs qualified?
+
+The first 240 LoRAs completed 882 of their 1,200 simulations. Each row below covers 40 policies trained for one family of tasks. To pass, a policy had to complete at least four of five trials in the same round.
+
+| Task family | First screen | Passed later | Total admitted |
+| --- | ---: | ---: | ---: |
+| Put objects into containers | 20 | 11 | 31 |
+| Place objects on targets | 15 | 11 | 26 |
+| Match colors to boxes | 33 | 7 | 40 |
+| Handle food and drinks | 18 | 3 | 21 |
+| Handle tools | 24 | 11 | 35 |
+| Grasp and hold | 36 | 3 | 39 |
+| **All families** | **146** | **46** | **192** |
+
+All 94 policies below the threshold got a third epoch. Of these, 36 passed. Another 10 of the remaining 58 passed after a fourth epoch. The other 48 stayed out of generator training. We saved 47 of those for further work. One policy, moving a yellow banana onto a blue plate on the left of a checkered table, showed the two rounds of worsening performance on unseen recordings required for retirement. Its simulation results were 3/5, 3/5 and 2/5.
+
+A policy getting a second chance sees new starts, so the number of later passes cannot tell us how much extra training alone helped. The 192 policies are the teaching examples. The generator has to produce new weights for a different set of six test settings.
+
 ## Which examples teach the generator?
 
 Each of six families has 40 training settings and two separate settings reserved for validation and testing. The simulator records 50 successful demonstrations per setting. Each training setting gets one specialized LoRA. The original detailed arm command controls the simulation. A description such as “A model that can pick up purple cubes on a checkered table and put them in a white bowl on the left” conditions the generator.

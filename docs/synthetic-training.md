@@ -1,12 +1,12 @@
 # Synthetic SO-101 training
 
-The [Mac app](../app/info.md) still uses the [original v3 checkpoint](../.runs/hackathon/generator.pt). The [expanded study](../.runs/synthetic/expanded) tests whether a description alone can produce useful weights for new settings. Everything runs in simulation.
+The [Mac app](../app/info.md) still uses the [original v3 checkpoint](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/v3). The [expanded study](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder) tests whether a description alone can produce useful weights for new settings. Everything runs in simulation.
 
-The [next study](full-policy-training.md) starts a billion-parameter generator from random weights. It trains specialists across all 44 SmolVLA blocks, gives weak skills extra epochs, then teaches the generator first with the fitted weights and next with simulated success and distance to the goal. The v3 continuation results below belong to the earlier experiment.
+The [full-policy experiment](full-policy-training.md) trained a fresh billion-parameter generator on 192 qualifying LoRAs across all 44 SmolVLA blocks. Both weight matching and reinforcement learning reached a validation plateau. Each selected model completed 0 of 30 held-out trials. The study includes a [breakdown of the missed grasps and lifts](full-policy-training.md#where-the-test-failed). The v3 continuation results below belong to the earlier experiment.
 
 ## Extended training and release choice
 
-The [public model branches](https://huggingface.co/yuyanghu06/weight-space-decoder) preserve three checkpoints. The [dataset](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder) includes both types of descriptions and the original robot commands. The Mac app uses v3.
+The [public model branches](https://huggingface.co/yuyanghu06/weight-space-decoder) include v3, both v3 continuations and both stages of the full-policy experiment. The [dataset](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder) includes both types of descriptions and the original robot commands. The Mac app uses v3.
 
 A new run from v3 with a 3,600-epoch maximum stopped at epoch 1,675. It used 100 epochs of hints and 1,575 epochs of plain descriptions. All 240 training adapters contribute to each update. After the hints end, the trainer checks validation movement error every 25 epochs. Eight checks without a cumulative 0.1% drop stop training. Any new minimum is saved. The best checkpoint at epoch 1,475 reached 0.003313 radians squared, compared with 0.004158 in the 600-epoch run. Verification regenerated all 48 comparison exports from local inputs.
 
