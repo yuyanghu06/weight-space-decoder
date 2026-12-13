@@ -1,6 +1,7 @@
 """Backpropagate a simulated action imitation loss into generated LoRA scores."""
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 import torch
@@ -95,9 +96,18 @@ def load_batch(
         )
 
 
+def paired_reach_loss(prediction, target):
+    """Match how the arm moves differently between two first wrist views."""
+    if prediction.shape != (2, ACTIONS_PER_VIEW, ACTION_ROWS) or target.shape != prediction.shape:
+        raise ValueError("Expected paired predictions and targets of shape [2, 50, 6]")
+    predicted_change = prediction[1, 18:44, :5] - prediction[0, 18:44, :5]
+    target_change = target[1, 18:44, :5] - target[0, 18:44, :5]
+    return (predicted_change - target_change).square().mean()
+
+
 def behavior_loss(
     scores, basis, runner, task, batch, *, actions_per_observation=10, focus=2.0,
-    checkpoint_policy=True, noise_draws=None, aligned_refresh=False,
+    checkpoint_policy=True, noise_draws=None, aligned_refresh=False, paired_reach_weight=0.,
 ):
     """Evaluate one task's live adapter against measured joint-action targets.
 
@@ -125,6 +135,12 @@ def behavior_loss(
         or (noise_draws is not None and noise_draws != noise.shape[1])
     ):
         raise ValueError("Expected an aligned imitation batch with 1, 2, 4 or 8 noise draws per wrist view")
+    if paired_reach_weight and (
+        not math.isfinite(paired_reach_weight) or paired_reach_weight < 0
+        or count != 2 or stride != ACTIONS_PER_VIEW or batch.rows.any() or batch.recovery.any()
+        or not torch.equal(noise[0], noise[1])
+    ):
+        raise ValueError("Paired reach needs a positive weight and two ordinary first views with identical noise")
     if runner.policy.config.num_steps != 1 or runner.profile.units != "radians":
         raise ValueError("Imitation needs one-step SmolVLA with the radian policy profile")
     command = task["command"]
@@ -152,7 +168,8 @@ def behavior_loss(
     ]
     # Match rollout: average commands before comparing them to the recorded action.
     mean = predictions[0] if len(predictions) == 1 else torch.stack(predictions).mean(dim=0)
-    return grasp_mse(
-        mean, batch.targets.to(device=mean.device, dtype=torch.float32),
-        batch.rows, focus, actions_per_observation=stride, recovery=batch.recovery,
-    )
+    target = batch.targets.to(device=mean.device, dtype=torch.float32)
+    loss = grasp_mse(mean, target, batch.rows, focus, actions_per_observation=stride, recovery=batch.recovery)
+    if paired_reach_weight:
+        loss = loss + paired_reach_weight * paired_reach_loss(mean, target)
+    return loss

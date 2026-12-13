@@ -9,11 +9,12 @@ from pathlib import Path
 from random import Random
 import time
 
+import numpy as np
 import torch
 
 from .adapters import load_adapter
 from .full_adapter import FullAdapterSwap
-from .grasp_behavior import NOISE_DRAWS, behavior_loss, load_batch
+from .grasp_behavior import NOISE_DRAWS, NORMAL_CLOSE_FRAME, behavior_loss, load_batch
 from .grasp_decode import GraspDecoder
 from .grasp_recovery import RECOVERY_FRAME
 from .multilayer_evaluate import observation_options, write_json
@@ -62,15 +63,43 @@ def anchor_batches(episode, batch, *, seed, noise_draws):
             for i in range(0, count, size)]
 
 
+def paired_batch(episode, paths, *, seed, noise_draws=1):
+    """Pair a recording with the largest change in demonstrated base angle at closure."""
+    angles = {}
+    for path in paths:
+        with np.load(path, allow_pickle=False) as demo:
+            if ("recovery_frame" in demo or not demo["success"].item()
+                    or not 0 < demo["seed"].item() < 9_000_000):
+                raise ValueError(f"Paired reach requires ordinary successful training demonstrations: {path}")
+            angles[path] = float(demo["targets_rad"][NORMAL_CLOSE_FRAME, 0])
+    if episode not in angles or len(angles) < 2:
+        raise ValueError("Paired reach requires at least two ordinary recordings per task")
+    base = angles.pop(episode)
+    other = min(angles, key=lambda path: (-abs(angles[path] - base), path.name))
+
+    # Identical sampling seeds give the two different views the same noise for every draw.
+    options = dict(seed=seed, actions_per_observation=ACTIONS_PER_VIEW, view_count=1,
+                   grasp_views=True, noise_draws=noise_draws)
+    first, second = load_batch(episode, **options), load_batch(other, **options)
+    if first.episode_seed == second.episode_seed or torch.equal(first.images, second.images):
+        raise ValueError("Paired reach requires distinct demonstration seeds and first wrist views")
+    fields = ("states", "images", "targets", "noise", "rows", "recovery")
+    batch = replace(first, **{key: torch.cat((getattr(first, key), getattr(second, key))) for key in fields})
+    return batch, dict(paired_episode=other.name, paired_episode_sha256=digest(other),
+                       paired_episode_seed=second.episode_seed)
+
+
 def backward(scores, basis, teacher, variances, count, runner, task, batch, *,
              actions_per_observation, focus, behavior_weight, anchors=(), anchor_weight=0.,
-             aligned_refresh=False, tasks_per_update=1):
+             aligned_refresh=False, tasks_per_update=1, paired_reach_weight=0.):
     """Release both large loss graphs before the billion-parameter backward pass."""
     weights = weight_loss(basis(scores), teacher, variances, count)
     weight_grad, = torch.autograd.grad(weights, scores)
-    refresh = {"aligned_refresh": True} if aligned_refresh else {}
+    options = {"aligned_refresh": True} if aligned_refresh else {}
+    if paired_reach_weight:
+        options["paired_reach_weight"] = paired_reach_weight
     actions = behavior_loss(scores, basis, runner, task, batch,
-                            actions_per_observation=actions_per_observation, focus=focus, **refresh)
+                            actions_per_observation=actions_per_observation, focus=focus, **options)
     action_grad, = torch.autograd.grad(actions, scores)
     refreshed = actions.detach()
     retained = refreshed.new_zeros(())
@@ -127,13 +156,19 @@ def demonstrations(original, grouped, normal_root, recovery_root):
 def run(accepted, source, checkpoint, output, *, profile, scratch, device="cpu", normal_root=None,
         recovery_root=None, actions_per_observation=50, view_count=1, grasp_views=False, noise_draws=1,
         focus=2., behavior_weight=40., plan_retention=0., retain_gripper=False, anchor_weight=0.,
-        aligned_refresh=False, tasks_per_update=1,
+        aligned_refresh=False, tasks_per_update=1, paired_reach_weight=0.,
         lr=.00003, check_every=48, patience=3, deadline=None, seed=17):
     if type(tasks_per_update) is not int or tasks_per_update < 1 or check_every % tasks_per_update:
         raise ValueError("Use a positive tasks-per-update that evenly divides check-every")
     validation_options = observation_options(actions_per_observation, plan_retention, retain_gripper, aligned_refresh)
     if not math.isfinite(anchor_weight) or anchor_weight < 0 or (anchor_weight and actions_per_observation != 10):
         raise ValueError("Use a nonnegative anchor weight, enabled only with 10 actions per observation")
+    if not math.isfinite(paired_reach_weight) or paired_reach_weight < 0:
+        raise ValueError("Paired reach weight must be finite and nonnegative")
+    if paired_reach_weight and (
+        actions_per_observation != ACTIONS_PER_VIEW or view_count != 1 or not grasp_views or recovery_root is not None
+    ):
+        raise ValueError("Paired reach requires 50 actions, one grasp view and no recovery recordings")
     if noise_draws not in NOISE_DRAWS:
         raise ValueError("Choose 1, 2, 4 or 8 noise draws per view")
     if (min(view_count, check_every, patience) < 1
@@ -161,6 +196,8 @@ def run(accepted, source, checkpoint, output, *, profile, scratch, device="cpu",
             raise ValueError("The previous imitation run used different teacher or description inputs")
         history.append(dict(sha256=parent_hash, step=saved["behavior_step"], config=saved["behavior_config"]))
     families, recordings = demonstrations(original, grouped, normal_root, recovery_root)
+    if paired_reach_weight and any(len(normal) < 2 for normal, _ in recordings.values()):
+        raise ValueError("Paired reach requires at least two ordinary recordings per task")
     teachers = {row["id"]: accepted.parent / row["adapter"] for row in rows(accepted)}
     config = dict(
         parent_sha256=parent_hash, parent_name=checkpoint.name, fresh_optimizer=True,
@@ -172,6 +209,8 @@ def run(accepted, source, checkpoint, output, *, profile, scratch, device="cpu",
         eligible_ids=[original[i]["id"] for i in recordings], focus=focus, behavior_weight=behavior_weight,
         lr=lr, seed=seed, check_every=check_every, patience=patience, min_gain=.01,
     )
+    if paired_reach_weight:
+        config["paired_reach_weight"] = paired_reach_weight
     torch.manual_seed(seed)
     device = torch.device(device)
     validator = Validation(tasks, capabilities, vectors, profile, device, scratch, **validation_options)
@@ -248,8 +287,12 @@ def run(accepted, source, checkpoint, output, *, profile, scratch, device="cpu",
         correction = bool(corrections) and (visits[index] + index + seed) % 2 == 1
         visits[index] += 1
         episode = Random(seed + step).choice(corrections if correction else normal)
-        batch = load_batch(episode, seed=seed + step, actions_per_observation=actions_per_observation,
-                           view_count=view_count, grasp_views=grasp_views, noise_draws=noise_draws)
+        pair_info = {}
+        if paired_reach_weight:
+            batch, pair_info = paired_batch(episode, normal, seed=seed + step, noise_draws=noise_draws)
+        else:
+            batch = load_batch(episode, seed=seed + step, actions_per_observation=actions_per_observation,
+                               view_count=view_count, grasp_views=grasp_views, noise_draws=noise_draws)
         if bool(batch.recovery[0]) != correction:
             raise ValueError(f"Normal and recovery recordings were mixed up: {episode}")
         anchors = anchor_batches(episode, batch, seed=seed + step, noise_draws=noise_draws) if anchor_weight else []
@@ -258,7 +301,7 @@ def run(accepted, source, checkpoint, output, *, profile, scratch, device="cpu",
             scores, basis, load_adapter(teachers[name], schema), saved["layer_training_variance"],
             len(teachers), runner, task, batch, actions_per_observation=actions_per_observation,
             focus=focus, behavior_weight=behavior_weight, anchors=anchors, anchor_weight=anchor_weight,
-            aligned_refresh=aligned_refresh, tasks_per_update=tasks_per_update,
+            aligned_refresh=aligned_refresh, tasks_per_update=tasks_per_update, paired_reach_weight=paired_reach_weight,
         )
         del scores
         if step % tasks_per_update == 0:
@@ -270,7 +313,7 @@ def run(accepted, source, checkpoint, output, *, profile, scratch, device="cpu",
         summary["steps"].append(dict(
             step=step, id=name, episode=episode.name, episode_sha256=digest(episode),
             episode_seed=batch.episode_seed, recovery=correction, rows=batch.rows.tolist(),
-            anchor_rows=[row for part in anchors for row in part.rows.tolist()], **metrics,
+            anchor_rows=[row for part in anchors for row in part.rows.tolist()], **pair_info, **metrics,
         ))
 
 
@@ -299,6 +342,8 @@ def main():
                         help="Average this many action predictions per camera view before measuring error")
     parser.add_argument("--focus", type=float, default=2.)
     parser.add_argument("--behavior-weight", type=float, default=40.)
+    parser.add_argument("--paired-reach-weight", type=float, default=0.,
+                        help="Add this times the error in how the arm reach changes between two first wrist views")
     parser.add_argument("--tasks-per-update", type=int, default=1,
                         help="Average gradients over this many successive examples before each optimizer update")
     parser.add_argument("--lr", type=float, default=.00003)

@@ -275,6 +275,36 @@ for rates in '.05 .001' '.005 .0001'; do
 done
 ```
 
+## Measuring what the wrist image adds
+
+In “put yellow cubes in a green bowl on the left,” the word “left” describes the bowl. The cube can start on either side of the arm. We checked all 192 training prompts by leaving each one out and finding its closest remaining text vector by cosine similarity. Using that neighbor’s nominal pickup position predicted the correct side 99 times. The median sideways error was 21.0 mm, compared with 19.0 mm for always aiming at the center. We used the original 211.2 mm pickup radius and the sine of each start angle, before adding random variation. This only measures what a text neighbor can tell us about the scene.
+
+The paired experiment gives the model two examples of the same command with different wrist images and initial joints. For the second example it chooses the normal recording whose base angle at frame 32 differs most from the first. It uses the same random draws for both views. In addition to matching the individual actions, the generator learns how much the first five joints should change **between** the examples during approach and closure, at frames 18–43. Only the training demonstrations supply these targets. Generation still takes a capability description.
+
+To compare these two experiments, put the movement-trained checkpoint and its matching `space` directory in `$G96` and name the checkpoint `teach96.pt`. Both experiments average eight predictions for the first camera image. Each optimizer step averages six tasks. A task in the paired experiment uses two demonstrations.
+
+```bash
+for run in grip8 paired8; do
+  option=()
+  if [[ "$run" == paired8 ]]; then option=(--paired-reach-weight 1); fi
+  python -m weight_space_decoder.grasp_generator "$A" "$E" "$G96/teach96.pt" "$G96/$run.pt" \
+    --profile "$P" --device cuda --scratch "$D/scratch" --normal-root "$D/examples/normal" \
+    --actions-per-observation 50 --view-count 1 --grasp-views --noise-draws 8 \
+    --tasks-per-update 6 --behavior-weight .24 --lr .00003 --check-every 48 --patience 3 "${option[@]}"
+done
+```
+
+## Comparing simulation rewards
+
+Two runs started from the same [movement-trained model](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-96-imitation). At each round, the generator proposed two opposite changes to a plan. Each proposal generated a set of weights and ran on the same two starts as its counterpart. Every success earned +1. Every failure earned a negative score. The two trials for a proposal were averaged, and a tie skipped the update.
+
+| Size of random change | Rounds | Updates | Training successes | Penalized misses | Selected round | Validation successes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.5 | 72 | 72 | 35 | 253 | 36 | 5/18 |
+| 0.05 | 60 | 44 | 141 | 99 | 24 | 4/18 |
+
+The smaller changes preserved more of the trained skills during exploration. On the repeated validation starts, the larger changes kept all three prior successes and added one bread placement and one screwdriver placement. Neither run finished a cube or block task there. Both stopped after three checks without improvement. To reproduce the runs, use the reinforcement command above with `--grasp-focus --actions-per-observation 50 --reinforcement-lr .001` and either `--exploration-scale .5` or `--exploration-scale .05`. Use a fresh output folder with the movement checkpoint named `supervised.pt` and its matching `space` directory each time.
+
 ## Continuing a weak specialist
 
 Keep the complete output folder from `grasp_scale train --keep-pending`, including the compact weights, task records and traces. Each retry reconstructs the latest pending weights and regenerates the same recordings, verifying their checksums before training. The following example adds four epochs at a smaller learning rate.
