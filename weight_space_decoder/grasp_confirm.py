@@ -55,7 +55,9 @@ def _inspect(checkpoints, source_hashes):
     return reference, manifest
 
 
-def run(source, output, *, checkpoint, profile, scratch, device="cpu"):
+def run(source, output, *, checkpoint, profile, scratch, device="cpu", seed_base=SEED_BASE):
+    if type(seed_base) is not int or seed_base < SEED_BASE:
+        raise ValueError("Use a fresh confirmation seed base of at least 85000000")
     destination = output / "summary.json"
     if destination.exists():
         raise FileExistsError(f"Choose a new confirmation output: {destination}")
@@ -72,15 +74,15 @@ def run(source, output, *, checkpoint, profile, scratch, device="cpu"):
     if [digest(path) for path in space] != basis_hashes:
         raise ValueError("Shared basis files do not match the checkpoints")
     validator = Validation(paths["tasks"], paths["capabilities"], paths["vectors"], profile, device, scratch,
-                           first_seed_base=SEED_BASE, starts=STARTS, starts_per_batch=STARTS_PER_BATCH)
-    settings = {task["id"]: list(range(SEED_BASE + index * SEED_STRIDE, SEED_BASE + index * SEED_STRIDE + STARTS))
+                           first_seed_base=seed_base, starts=STARTS, starts_per_batch=STARTS_PER_BATCH)
+    settings = {task["id"]: list(range(seed_base + index * SEED_STRIDE, seed_base + index * SEED_STRIDE + STARTS))
                 for index, task in validator.settings}
     if len(settings) != 6 or settings.keys() & set(train_ids):
         raise ValueError("Expected six held-out validation settings")
     expected = [(name, seed) for name, seeds in settings.items() for seed in seeds]
     summary = {
         "split": "val", "device": device, "starts": STARTS, "starts_per_batch": STARTS_PER_BATCH,
-        "seed_base": SEED_BASE, "seed_stride": SEED_STRIDE, "settings": settings,
+        "seed_base": seed_base, "seed_stride": SEED_STRIDE, "settings": settings,
         "fps": FPS, "frames": FRAMES, "wrist_frames": list(WRIST_FRAMES),
         "actions_per_observation": 50, "draw_seeds": list(DRAW_SEEDS), "score_width": SCORE_WIDTH,
         "schema": schema.to_dict(), "source_sha256": input_hashes, "profile_sha256": digest(profile),
@@ -126,6 +128,8 @@ def main():
     parser.add_argument("--checkpoint", nargs="+", required=True, type=Path)
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--scratch", type=Path, required=True)
+    parser.add_argument("--seed-base", type=int, default=SEED_BASE,
+                        help="Starting seed for confirmation, e.g. 86000000 for another set of starts")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     torch.set_num_threads(4)
     run(**vars(parser.parse_args()))

@@ -52,3 +52,7 @@ The [grasp study](../docs/grasp-training.md) uses `grasp_compare` to separate co
 Use `grasp_basis` to repeat a reconstruction with 64 or 96 scores on matching starts. In `grasp_generator`, `--tasks-per-update 6` averages six tasks before each optimizer step. The interval between checks still counts individual examples.
 
 `grasp_retry` continues a pending specialist from the latest saved weights. It compares the original and updated versions on matching starts, then checks qualification separately. `grasp_distill` trains the score decoder on verified changes from `grasp_probe`. It never uses test tasks to select a checkpoint.
+
+`grasp_confirm` compares frozen generators on six validation settings. The first set uses seed base 85000000. Use a new output folder and `--seed-base 86000000` for a second set of 60 paired starts.
+
+`grasp_camera` fits first-view position and joint predictions. `grasp_camera_evaluate` measures their effect on a generated policy. `grasp_pickup` learns the whole approach and lift. `grasp_transfer` fits the rest of the movement. `grasp_transfer_evaluate` compares the generated turn against the explicit arm command on matching starts. `grasp_table` checks the foreground detector on colored tables. `grasp_aim` checks a later wrist observation before release. These are offline [simulation studies](../docs/grasp-training.md#learning-the-entire-pickup-and-placement).

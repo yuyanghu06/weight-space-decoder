@@ -4,6 +4,8 @@ When an arm reaches the cube but closes too late, its average joint error can st
 
 The [public experiment data](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/tree/grasp-study) includes the expanded scene descriptions, pilot weights and paired trial records. Pilot weights include unsuccessful attempts. Only specialists that pass the simulation screen supply targets for weight matching.
 
+The [final test](#testing-on-six-separate-settings) gave the reinforced generator eight successes in 90 attempts across six tasks. Every success came from holding a green stick.
+
 ## Matched trials on familiar tasks
 
 The [original billion-parameter model](full-policy-training.md) was trained on 192 specialists. We selected four training settings per family by a hash of their IDs. Each of 24 settings had three fresh starts. All six runs for a start used the same initial joint angles, object and destination. The ordinary 50-action interval gave these results.
@@ -296,14 +298,85 @@ done
 
 ## Comparing simulation rewards
 
-Two runs started from the same [movement-trained model](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-96-imitation). At each round, the generator proposed two opposite changes to a plan. Each proposal generated a set of weights and ran on the same two starts as its counterpart. Every success earned +1. Every failure earned a negative score. The two trials for a proposal were averaged, and a tie skipped the update.
+Four runs started from the same [movement-trained model](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-96-imitation). At each round, the generator proposed two opposite changes to a plan. Each proposal generated a set of weights and ran on the same two starts as its counterpart. Every success earned +1. Every failure earned a negative score. The two trials for a proposal were averaged, and a tie skipped the update.
 
-| Size of random change | Rounds | Updates | Training successes | Penalized misses | Selected round | Validation successes |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0.5 | 72 | 72 | 35 | 253 | 36 | 5/18 |
-| 0.05 | 60 | 44 | 141 | 99 | 24 | 4/18 |
+| Random change | Learning rate | Rounds | Updates | Rewarded wins | Penalized misses | Selected round | Validation success |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.5 | 0.001 | 72 | 72 | 35 | 253 | 36 | 5/18 |
+| 0.05 | 0.001 | 60 | 44 | 141 | 99 | 24 | 4/18 |
+| 0.15 | 0.001 | 72 | 62 | 131 | 157 | 36 | 4/18 |
+| 0.5 | 0.0003 | 72 | 70 | 48 | 240 | 36 | 3/18 |
 
-The smaller changes preserved more of the trained skills during exploration. On the repeated validation starts, the larger changes kept all three prior successes and added one bread placement and one screwdriver placement. Neither run finished a cube or block task there. Both stopped after three checks without improvement. To reproduce the runs, use the reinforcement command above with `--grasp-focus --actions-per-observation 50 --reinforcement-lr .001` and either `--exploration-scale .5` or `--exploration-scale .05`. Use a fresh output folder with the movement checkpoint named `supervised.pt` and its matching `space` directory each time.
+Smaller changes preserved more skills during exploration. On the repeated validation starts, a random change of 0.5 and a learning rate of 0.001 kept all three prior successes and added one bread placement and one screwdriver placement. All four runs stopped after three checks without improvement. To repeat each run, use the reinforcement command above with `--grasp-focus --actions-per-observation 50`. Set `--exploration-scale` and `--reinforcement-lr` to the first two columns. Use a fresh output folder with the movement checkpoint named `supervised.pt` and its matching `space` directory each time.
+
+## Checking new starting positions
+
+The same 18 starts kept deciding which weights to save. To check how well that choice carried over, we placed the objects at ten new positions per validation setting. Every model saw the same starts. Each trial allowed 150 actions.
+
+| Checkpoint | Both jaws touched | Lifted 3 cm | Finished |
+| --- | ---: | ---: | ---: |
+| Weight matching | 27 | 21 | 8/60 |
+| Movement training | 26 | 22 | 10/60 |
+| [Extra training on the first wrist image](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-96-grip) | 26 | 21 | 9/60 |
+| Rewards, 0.05 exploration | 27 | 22 | 7/60 |
+| Rewards, 0.15 exploration | 29 | 21 | 9/60 |
+| Rewards, 0.5 exploration | 27 | 21 | 12/60 |
+
+The 0.5 version gained four successes and lost two compared with the movement model. It placed bread seven times, placed the screwdriver three times and held the toy twice. Over 30 cube and block attempts, both jaws touched the object together only once. None of these attempts produced a lift.
+
+We then compared the two learning rates at 0.5 exploration on another 60 starts. We chose the one with more completions. A tie required at least 0.01 higher mean reward to replace the first choice. To repeat the comparison, put all checkpoints next to their matching `space` folder and supply the original training sources.
+
+```bash
+python -m weight_space_decoder.grasp_confirm "$E" "$D/ratecheck" \
+  --checkpoint "$G96/teach96.pt" "$G96/rl96.pt" "$G96/rlrate.pt" \
+  --profile "$P" --scratch "$D/scratch" --device cuda --seed-base 86000000
+```
+
+Both rates and the movement model finished 10/60 on this second set. Mean rewards were −0.5290 at 0.001, −0.5320 at 0.0003 and −0.5179 for the movement model. The smaller learning rate gave no reason to switch. We froze [the model at round 36](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-96-rl) and the movement model before opening the test results.
+
+## Testing on six separate settings
+
+**The new model completed 8 of 90 attempts. All eight successes were lifting and holding the green stick.** It failed all 75 placement attempts. The desktop release still uses v3.
+
+These are the same six test settings used in the [previous study](full-policy-training.md). Each run gave every method five fresh starts per setting. We chose the three groups of starts before testing and used identical model files across all three. The table shows 90 distinct starts per method, across six descriptions.
+
+| Method | First 30 | Next 30 | Last 30 | Both jaws touched | Lifted 3 cm | Finished |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Movement training | 1 | 2 | 3 | 30 | 12 | 6/90 |
+| After simulation rewards | 2 | 3 | 3 | 32 | 15 | 8/90 |
+| Movement model with an unrelated description | 2 | 1 | 1 | 30 | 13 | 4/90 |
+| Mean weights | 0 | 0 | 0 | 55 | 24 | 0/90 |
+| Original v3 | 0 | 0 | 0 | 0 | 0 | 0/90 |
+
+Reward training kept all six prior successes and added two on the same task. The wrong-description comparison uses the movement model. These results give little evidence of reliable control by text across tasks.
+
+### Why the arm misses
+
+We replayed the recorded actions for the reinforced model locally and matched all 90 contact, lift and completion outcomes. The script used to record demonstrations completed 88/90 from the same starts, including all 75 placements. That script knows the exact object and destination coordinates. Its score only checks that the scenes and time limit allow success.
+
+The reinforced arm never touched the object with both jaws on 58 starts. On another 17 it made contact without a 3 cm lift. On seven more it lifted the object but failed the final goal. At the first closing command the median absolute miss was 13.5 mm sideways and 2.8 mm forward. In the orange cube to gray box task it closed on the wrong side of the arm's centerline on all 15 starts, missing sideways by a median 30.8 mm. For the banana, the median closing position was 34.7 mm too high.
+
+These distances use the measured joints immediately before the first jaw command below 0.40 radians after an open command. We reconstruct the gripper point from the loaded arm geometry and subtract the object's position with a 1 mm vertical offset. A miss at this instant helps locate the problem. Final success always comes from the full simulation.
+
+### Repeating the comparison
+
+The [test reports and traces](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/tree/grasp-study/grasp/results) record the exact starts and file checksums. Save the movement and reinforced generator files as `teach96.pt` and `rl96.pt` with the matching reconstruction files in `$G96/space`. Use the original v3 exports and their receipt as in the earlier study.
+
+```bash
+for model in teach96 rl96; do
+  for split in val test; do
+    python -m weight_space_decoder.multilayer_generator export "$G96/$model.pt" \
+      "$E/capabilities.jsonl" "$E/capabilities.pt" "$D/exports/$model" --device cuda --split "$split"
+  done
+done
+for seed in 90000000 91000000 92000000; do
+  python -m weight_space_decoder.multilayer_evaluate "$E/tasks.jsonl" "$D/exports" \
+    "$D/test-$seed" --candidate teach96 --reinforced "$G96/rl96.pt" --device cuda \
+    --profile "$P" --original-v3 "$E/continued/comparison/original_v3" \
+    --original-v3-result "$E/continued/result.json" --test-seed-base "$seed" \
+    --actions-per-observation 50 --control-actions-per-observation 50
+done
+```
 
 ## Continuing a weak specialist
 
@@ -315,3 +388,126 @@ python -m weight_space_decoder.grasp_retry --prior "$D/extra" --pool "$D/pool" \
 ```
 
 The old and new policies see the same five fresh starts. Admission requires four successes on a separate five starts. A verified rescue additionally requires moving from below four to at least four in the paired comparison. A lower training error alongside fewer paired successes is a warning about overfitting. Keep those weights and traces for review.
+
+### How many specialists qualified
+
+We now have **240 passing specialists**. The generator above learned from 192. We added the other 48 afterward. The [specialist report](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/blob/grasp-study/grasp/results/specialists.json) and compact weights are available for the next training run.
+
+We tried 126 additional layouts. The first 120 used 32 ordinary demonstrations and 18 corrections each. The last six used 41 ordinary and 23 corrections each. One of those six qualified. Different layouts prevent a direct comparison of the two demonstration counts. The report verifies 6,384 recording hashes. The extra recordings themselves are unavailable.
+
+After two epochs, 28 specialists passed. Further training for one, three or five epochs led to 15 more passing results on different starts. We continued 36 of the remaining specialists at a lower learning rate and compared them before and after training on identical starts. Nine improved, ten declined and seventeen tied. Completions fell from 66 to 64 out of 180. The ten declines came with falling training error, a warning about overfitting.
+
+Five of those 36 qualified on a separate admission check. None both crossed the four-of-five threshold on matched starts and passed again on independent starts. We cannot credit the extra epochs alone for those five. The other 78 layouts remain pending.
+
+## Teaching the arm where to close
+
+The generated arm often missed the object by moving too far sideways. We trained two small models on the initial wrist image and six initial joint angles. They measure the positions and spread of colored pixels in the upper 172 rows of a 256-pixel image. The original tables have neutral backgrounds. A colored table or a second object could confuse these measurements. The models get no exact object or target position during execution.
+
+We divided the 192 original training skills into 144 for fitting, 24 for choosing when to stop and 24 for checking predictions. Each skill has 50 recordings. This keeps every recording of a skill together. The project's six validation and six test settings remain separate.
+
+- [Sideways position](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-wrist-position) reduced the median absolute error on the 1,200 reserved recordings from 22.21 mm with joint angles alone to 0.13 mm with the image. The best epochs were 18 and 45 respectively.
+- [Four joint angles](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-wrist-reach) predicted the demonstrated arm pose at command 33. At its best epoch, 107, median absolute errors were 0.00044, 0.00078, 0.00096 and 0.00028 radians in joint order.
+
+The arm still received a fresh prediction from SmolVLA every 50 actions. We gradually applied the first-image correction while approaching the object and reduced it as the arm moved away. The validation below uses six settings with ten starting positions each per group. Numbers are completed tasks.
+
+| Seed base | Generated policy | With sideways correction | With four-angle correction |
+| --- | ---: | ---: | ---: |
+| 87000000 | 12/60 | 14/60 | 18/60 |
+| 88000000 | 12/60 | — | 15/60 |
+| 89000000 | 7/60 | — | 21/60 |
+| All distinct starts | 31/180 | — | 54/180 |
+
+The four-angle model gained 28 completions and lost five. Contact rose from 98 to 133 and lifts rose from 73 to 100. It held the toy 30 times, placed bread 20 times and placed the screwdriver four times. It still finished none of the 90 cube and block placements.
+
+We checked 540 saved trials locally, including repeated controls. All primary contact, lift and success outcomes matched. A separate experiment smoothed the change to the second movement plan. Its original score was 21/60 and local replay gave 20/60. One bread placement changed at seed 89005109. The [validation records](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/blob/grasp-study/grasp/results/camera-validation.json) include both readings.
+
+### Repeating the wrist experiments
+
+Use the original 192-skill accepted manifest and the exports from the comparison above. To use a published model directly, save its `model.pt` as the corresponding checkpoint below and skip that training command.
+
+```bash
+for model in wrist reach; do
+  python -m weight_space_decoder.grasp_camera train "$model" "$A" "$E/episodes" "$D/$model.pt"
+  python -m weight_space_decoder.grasp_camera evaluate "$model" "$A" "$E/episodes" \
+    "$D/$model.json" --checkpoint "$D/$model.pt"
+done
+for mode in wrist reach refresh; do
+  model=reach
+  seeds=(87000000 88000000 89000000)
+  if [[ "$mode" == wrist ]]; then model=wrist; seeds=(87000000); fi
+  if [[ "$mode" == refresh ]]; then seeds=(89000000); fi
+  for seed in "${seeds[@]}"; do
+    python -m weight_space_decoder.grasp_camera_evaluate "$mode" "$E/tasks.jsonl" \
+      "$D/exports/rl96" "$P" "$D/$model.pt" "$D/camera-$mode-$seed" --device cuda --seed-base "$seed"
+  done
+done
+```
+
+## Learning the entire pickup and placement
+
+We trained the [50-command](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-wrist-pickup50) and [62-command](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-wrist-pickup62) models from the same first view and joints. Both predict all six joints throughout the movement by combining 16 movement patterns learned from the training recordings. We kept epochs 75 of 96 and 93 of 118 respectively.
+
+In one fresh start for each of the 24 reserved training skills, the 50-command model had both jaws on the object 23 times at command 50. Even the demonstration script had not lifted an object 3 cm that early. At command 62, the longer model and demonstration script each held all 24 objects at least 3 cm up. The average training path alone achieved 2/24, and the average path with the four-angle correction achieved 23/24. This short test stopped before placement.
+
+### What the generated weights contribute
+
+In the combined experiment the pickup model plans the first 62 commands. After the first 50, the arm gets a fresh camera image. SmolVLA with the generated weights predicts commands 51 through 100. We use its average shoulder turn for commands 90 through 100 to choose **left, right or hold**. These predictions are available before the arm takes command 51. No future measurements enter the decision.
+
+A [separate placement model](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-wrist-transfer) supplies the last 88 commands. We fitted three linear models on 7,200 demonstrated paths, one for each direction. Each reads predicted joint angles from pickup commands 33 and 62. A shoulder turn of at least 0.25 radians chooses right, at most −0.25 chooses left, and the rest choose hold. The arm relies on typical target distances in these scenes. It cannot aim at an arbitrary location from this choice alone.
+
+We decoded the same frozen generator checkpoint on CPU. The resulting files have different checksums from the earlier GPU exports. All CPU methods for a given task used the same local file. Results in this section are separate from the 90 earlier test starts.
+
+| Validation method on 30 new starts | Both jaws touched | Lifted 3 cm | Finished |
+| --- | ---: | ---: | ---: |
+| Generated policy alone | 16 | 11 | 3 |
+| With four-angle correction | 22 | 18 | 10 |
+| Learned pickup, then generated policy | 30 | 30 | 11 |
+| Learned pickup and placement, generated turn choice | 30 | 30 | 30 |
+| Same models with left and right swapped | 30 | 30 | 5 |
+
+These six validation settings put the destinations at similar angles. For the last two rows we replayed the learned pickup and used the unchanged turn predictions recorded during the preceding run. Reversing the turn left only the five holds successful.
+
+For a further check we kept the original arm command, the pickup and the placement model fixed. We asked the unmodified SmolVLA base to choose a direction from the same wrist view at step 50. That combination completed 14/30. Using weights generated for an unrelated task completed 20/30. The unrelated task follows the same half-list rotation across families as the earlier wrong-description comparison. Some unrelated tasks still require the same turn.
+
+### Fresh starts with the combined system
+
+Before evaluating, we fixed both helper models, the 0.25-radian threshold and a new group of five starts per test task. The six task descriptions had already appeared in earlier experiments. The [paired CPU results](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/blob/grasp-study/grasp/results/transfer-test.json) cover 30 new starts. Each method used the same simulator, tasks and initial conditions.
+
+| Method | Both jaws touched | Lifted 3 cm | Finished |
+| --- | ---: | ---: | ---: |
+| Generated policy alone | 11 | 5 | 1/30 |
+| Learned pickup and placement, generated turn choice | 30 | 30 | 23/30 |
+| Same helpers, direction read directly from the arm command | 30 | 30 | 30/30 |
+| Same helpers, generated left and right swapped | 30 | 30 | 5/30 |
+
+The generated turn picked hold for all five banana placements and two screwdriver placements. That accounts for all seven failures. The command comparison recognizes the literal left, right and hold instruction templates in this simulator. It needs no generated weights. **The movement models account for most of the improvement.** This experiment provides no evidence that the generator beats a simple direction rule on these six tasks. The five placement settings have nominal turns of 0.68–0.72 radians and the same nominal radius of 211.2 mm.
+
+### Checking different layouts
+
+We kept the command-based choice fixed for the following checks. These are separate training-pool experiments. Neither change affected the comparison above.
+
+- On the 48 additional passing specialist layouts the colored tables confused the original foreground detector. It finished 0/48 twice under the simulator's joint limits. Keeping pixels whose color spread was above 24 and at least 61% of the brightest channel raised that to 38/48 and 41/48. The resulting commands stayed within the joint limits on all 96 starts. On 120 neutral-table starts the change went from 105 to 106 completions.
+- The [late wrist adjustment](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-wrist-aim) reads a 16 × 16 color image and joint angles after action 88 to correct the final turn. We fitted it on 339 starts from 113 training skills. It reduced tuning completions from 52 to 51 out of 60. On two groups of 120 starts across the same 24 reserved training skills, completions rose from 105 and 106 to 113 each. The bread placement on the white plate got worse both times. The results are mixed.
+
+### Reproducing the combined experiments
+
+The pickup training uses the same 192-skill manifest as the camera models. Keep that file byte-identical across all stages. Use the CPU export for the following comparisons, in a new directory. Published helper checkpoints are named `model.pt` on their respective branches. Rename them to the paths used below if skipping training.
+
+```bash
+python -m weight_space_decoder.grasp_pickup train "$A" "$E/episodes" "$D/reach.pt" "$D/pickup"
+python -m weight_space_decoder.grasp_pickup evaluate "$A" "$E/episodes" "$D/reach.pt" "$D/pickup"
+python -m weight_space_decoder.grasp_transfer "$A" "$E/episodes" "$D/transfer.pt"
+pickup="$D/pickup/pickup-curve62.pt"
+for split in val test; do
+  python -m weight_space_decoder.multilayer_generator export "$G96/rl96.pt" \
+    "$E/capabilities.jsonl" "$E/capabilities.pt" "$D/cpu-exports" --device cpu --split "$split"
+  option=()
+  if [[ "$split" == val ]]; then option=(--reach "$D/reach.pt"); fi
+  python -m weight_space_decoder.grasp_transfer_evaluate "$split" "$E/tasks.jsonl" \
+    "$D/cpu-exports" "$P" "$pickup" "$D/transfer.pt" "$D/combined-$split" "${option[@]}"
+done
+python -m weight_space_decoder.grasp_aim "$A" "$pickup" "$D/transfer.pt" "$D/late-wrist"
+python -m weight_space_decoder.grasp_table neutral "$pickup" "$D/transfer.pt" "$D/neutral.json" "$A"
+```
+
+For the two colored checks use `original` and `repeat` instead of `neutral`, choose a new output JSON for each, and replace the final manifest argument with the paths to all `compact.jsonl` files under the dataset's `grasp/specialists` directory. The [public reports](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/tree/grasp-study/grasp/results) give the exact task IDs, seeds and measured results.

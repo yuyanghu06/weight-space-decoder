@@ -17,3 +17,5 @@
 [Full-policy training](full-policy-training.md) reports how 192 specialists qualified, when the billion-parameter generator stopped improving and where both stages failed on the 30 held-out trials.
 
 [Grasp experiments](grasp-training.md) separate the effect of compression, camera timing, action imitation and simulation rewards on an SO-101 pickup.
+
+[Pickup and placement](grasp-training.md#learning-the-entire-pickup-and-placement) shows which commands the wrist models supply, how the generated policy selects a direction and how that compares with reading the arm command directly.

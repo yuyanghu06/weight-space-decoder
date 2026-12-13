@@ -2,6 +2,8 @@
 
 The desktop app uses v3. This experiment starts a separate generator from random weights. The command for training the generator takes no parent checkpoint. The existing SmolVLA robot policy and the text encoder remain fixed. V3 exports appear only in the final comparison.
 
+The [December 13 follow-up](grasp-training.md#testing-on-six-separate-settings) measures a new generator with more values per matrix, movement training and simulation rewards on fresh starts.
+
 ## December 12 results
 
 **Neither stage completed any of the 30 held-out trials.** The desktop app stays on [v3](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/v3). V3 also completed none here. Its earlier two successful reference demos only show how it handles those particular settings.

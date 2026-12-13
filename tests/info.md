@@ -46,3 +46,7 @@ The `test_grasp_*` checks cover how the camera lines up with the next action, ho
 The timing checks compare both fresh and time-aligned wrist predictions with the original open-loop segment. The accumulation test compares a multi-task update against the average gradient computed directly.
 
 `test_grasp_retry.py` checks continuation, pairing and admission. `test_grasp_distill.py` checks score and trace integrity, training-only selection, frozen parameters and early stopping.
+
+`test_grasp_confirm.py` checks that each frozen model sees identical validation starts, records the requested seed range and rejects the original training check seeds.
+
+The `test_grasp_camera*`, `test_grasp_pickup` and `test_grasp_transfer*` modules check that the new movement experiments keep skills separate, use only available observations, preserve the pickup before transferring control and measure the correct joints. The simulation results are in the [experiment guide](../docs/grasp-training.md#learning-the-entire-pickup-and-placement).

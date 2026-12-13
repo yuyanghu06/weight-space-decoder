@@ -49,13 +49,15 @@ class AdapterSwap:
 
 def play(
     runner, task, scenes, *, frames=FRAMES, actions_per_observation=ACTIONS_PER_VIEW,
-    plan_retention=0.0, retain_gripper=False, aligned_refresh=False,
+    plan_retention=0.0, retain_gripper=False, aligned_refresh=False, adjust_prediction=None,
 ):
     """Blend refreshed prefixes with the same times in the original 50-action plan.
 
     Plan retention is the original plan's fraction. Retaining the gripper
     keeps its original trajectory regardless of the blend on the arm joints.
     Aligned refresh uses the same time slice in both predictions.
+    An optional camera experiment can adjust predicted actions using only
+    the current observation, the frame index and the policy predictions.
     """
     _check_observation_interval(actions_per_observation)
     if not 0 <= plan_retention <= 1:
@@ -99,6 +101,8 @@ def play(
         _, predictions = observe(
             runner, task["command"], state, wrist, noise.expand(len(scenes), -1, -1, -1)
         )
+        if adjust_prediction is not None:
+            predictions = adjust_prediction(start, state, wrist, predictions)
         chunks = predictions.mean(1).double().numpy()
         if chunks.shape != (len(scenes), ACTIONS_PER_VIEW, ACTION_ROWS) or not np.isfinite(chunks).all():
             raise ValueError("Expected finite chunks of 50 six-joint actions")

@@ -70,9 +70,15 @@ class ConfirmationTests(unittest.TestCase):
             torch.save(dict(self.meta, marker=i), backing)
             link.symlink_to(backing)
 
-    def call(self):
+    def call(self, **options):
         return confirm.run(self.source, self.output, checkpoint=self.paths,
-                           profile=self.profile, scratch=self.root / "scratch")
+                           profile=self.profile, scratch=self.root / "scratch", **options)
+
+    def test_confirmation_excludes_training_validation_seeds(self):
+        self.assertEqual(confirm.SEED_BASE, 85_000_000)
+        with self.assertRaisesRegex(ValueError, "fresh confirmation"):
+            self.call(seed_base=17_000_000)
+        self.assertFalse(self.output.exists())
 
     def test_paired_validation_only_batches_and_incremental_evidence(self):
         calls, models = [], []
@@ -112,7 +118,7 @@ class ConfirmationTests(unittest.TestCase):
               patch.object(validation, "SyntheticScene", side_effect=lambda task, seed: nullcontext(seed)),
               patch.object(validation, "play", side_effect=play),
               patch.object(validation, "reward", side_effect=lambda task, metrics: float(metrics["success"]))):
-            result = self.call()
+            result = self.call(seed_base=86_000_000)
         policy.assert_called_once()
         self.assertEqual(swap.load.call_count, 12)
         self.assertTrue(all(item() is None for item in models))
@@ -120,8 +126,9 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual([(name, data["successes"], data["trials"]) for name, data in result["results"].items()],
                          [("parent.pt", 0, 60), ("branch.pt", 60, 60)])
         self.assertEqual([row[:2] for row in calls[:12]], [row[:2] for row in calls[12:]])
-        self.assertEqual(calls[0], ("val-0", list(range(85_000_600, 85_000_605)), 0))
-        self.assertEqual(calls[-1], ("val-5", list(range(85_001_105, 85_001_110)), 1))
+        self.assertEqual(result["seed_base"], 86_000_000)
+        self.assertEqual(calls[0], ("val-0", list(range(86_000_600, 86_000_605)), 0))
+        self.assertEqual(calls[-1], ("val-5", list(range(86_001_105, 86_001_110)), 1))
         self.assertEqual(result, json.loads((self.output / "summary.json").read_text()))
         self.assertEqual(result["checkpoints"]["parent.pt"]["resolved_file"], str(self.paths[0].resolve()))
 
