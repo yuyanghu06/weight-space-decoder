@@ -18,10 +18,18 @@ from .synthetic_scene import FPS, FRAMES, SyntheticScene
 
 
 class Validation:
-    """Evaluate the same six settings and three starts per setting every time."""
+    """Evaluate fixed paired starts across six validation settings."""
 
     def __init__(self, tasks, capabilities, vectors, profile, device, scratch, *, actions_per_observation=50,
-                 plan_retention=0.0, retain_gripper=False, aligned_refresh=False):
+                 plan_retention=0.0, retain_gripper=False, aligned_refresh=False,
+                 first_seed_base=SEED_BASE["val"], starts=STARTS["val"], starts_per_batch=None):
+        if type(first_seed_base) is not int or first_seed_base < 0 or type(starts) is not int or not 1 <= starts <= SEED_STRIDE:
+            raise ValueError("Expected a nonnegative seed base and 1–100 paired validation starts")
+        if starts_per_batch is not None and (type(starts_per_batch) is not int or starts_per_batch < 1):
+            raise ValueError("Expected a positive number of validation starts per batch")
+        self.first_seed_base = first_seed_base
+        self.starts = starts
+        self.starts_per_batch = starts if starts_per_batch is None else starts_per_batch
         self.observation_options = observation_options(
             actions_per_observation, plan_retention, retain_gripper, aligned_refresh,
         )
@@ -82,13 +90,16 @@ class Validation:
             for (index, task), score in zip(self.settings, scores, strict=True):
                 save_adapter(path, decode(score, schema, space), schema=schema)
                 adapter_hash = digest(path)
-                first_seed = SEED_BASE["val"] + index * SEED_STRIDE
-                seeds = list(range(first_seed, first_seed + STARTS["val"]))
+                first_seed = self.first_seed_base + index * SEED_STRIDE
+                seeds = list(range(first_seed, first_seed + self.starts))
+                trials = []
                 try:
                     swap.load(path)
-                    with ExitStack() as stack:
-                        scenes = [stack.enter_context(SyntheticScene(task, seed)) for seed in seeds]
-                        trials = play(runner, task, scenes, frames=FRAMES, **self.observation_options)
+                    for start in range(0, len(seeds), self.starts_per_batch):
+                        batch = seeds[start:start + self.starts_per_batch]
+                        with ExitStack() as stack:
+                            scenes = [stack.enter_context(SyntheticScene(task, seed)) for seed in batch]
+                            trials.extend(play(runner, task, scenes, frames=FRAMES, **self.observation_options))
                 finally:
                     swap.restore()
                 if not record_matches(trials, seeds):
