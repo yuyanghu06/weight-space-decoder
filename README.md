@@ -1,33 +1,59 @@
 # Weight Space Decoder
 
-Describe a skill, generate weights for SmolVLA and watch a simulated SO-101 try the task. The Mac app tests a newly generated adapter on each request. It never connects to hardware.
+Describe a tabletop skill, watch a simulated SO-101 arm try it, then save the movement model that drove the arm. Everything runs on your Mac after setup. The app never connects to a physical robot.
 
-## Install the v0.1.0 alpha
+[Watch the three-minute demo](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/Weight-Space-Decoder.mp4) · [Release](https://github.com/yuyanghu06/weight-space-decoder/releases/tag/v0.2.0) · [Movement weights](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/movement-v0.2.0) · [Simulation results](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/tree/grasp-study/grasp/results)
+
+## Install the v0.2.0 alpha
 
 Use an Apple Silicon Mac with the Xcode command line tools, uv, Rust 1.92 or newer and a current Node.js LTS with npm. Run these commands in Terminal.
 
 ```sh
-git clone --branch v0.1.0 --depth 1 https://github.com/yuyanghu06/weight-space-decoder.git
+git clone --branch v0.2.0 --depth 1 https://github.com/yuyanghu06/weight-space-decoder.git
 cd weight-space-decoder
 ./install.sh
 open "app/src-tauri/target/release/bundle/macos/Weight Space Decoder.app"
 ```
 
-The installer creates two Python environments and downloads the [v3 generator](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/v3), SmolVLA, EmbeddingGemma 2, the SO-101 meshes and three small [dataset manifests](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder). It builds the scenes and signs the app locally. Keep the folder in place. The first install needs internet access. No weights are bundled in the app.
+The first install needs internet access. The installer downloads and verifies `movement.safetensors` from Hugging Face. It also prepares the EmbeddingGemma 2 text model, arm meshes and [scene descriptions](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder), then builds and signs the app locally. Keep the project folder in place. The app reads its weights and Python environments there.
 
-Try **“Pick up the red cube and hold it”** or **“Put the red cube in the right tray”**. These are trained demos. Other requests use the closest of 273 available layouts and can fail. Play runs the 15-second recording in the preview. Click the picture to expand it. Download saves a .safetensors file at a location you choose and opens a copyable setup guide.
+## Try a skill
 
-[Demo notes](DEMO.md) · [Model versions](https://huggingface.co/yuyanghu06/weight-space-decoder) · [Simulated training data](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder)
+Enter **“Pick up the red cube and hold it”** or **“Put the red cube in the right tray”** and press Return. Play the 15-second recording in the preview or click the picture to expand it. **Download** saves a `.safetensors` file where you choose and opens a guide for testing it again.
 
-Research notes below refer to earlier local results in `.runs/`. The installer fetches only the files needed for the app.
+The app matches your wording to one of 273 scenes and chooses a movement for **left**, **right** or **hold**. The pickup model reads the wrist camera and six joint angles. A second model uses the pickup plan to finish the movement. For placements, another wrist image helps the arm adjust its turn. The saved file includes the pickup weights and the chosen movement. It runs without SmolVLA. Requests for the same direction can use identical weights, while the camera view changes what the arm does.
 
-[Project handoff](HANDOFF.md) · [Six continued training runs and movement tests](docs/convergence.md) · [Earlier retraining with 45 additional adapters](docs/expanded-training.md)
+The arm handles one movable object. The closest scene may differ from what you asked for, and the arm can miss the object or its destination. Check the preview before saving.
 
-[Mac app](app/info.md) · [Synthetic training and the 50-demo baseline](docs/synthetic-training.md) · [Grasp experiments](docs/grasp-training.md)
+[Demo guide](DEMO.md) · [Mac app and saved runs](app/info.md) · [Project handoff](HANDOFF.md)
+
+## What passed in the app
+
+We tested one starting position in each of the 273 known layouts. The arm completed **243 of 260 scored attempts**. The other 13 layouts have no pass/fail rule. Each test ran for the full 15 seconds, including ten seconds at the final target to check whether the arm dropped the object.
+
+We selected the layouts directly. This check measures how well the arm moves once the scene is chosen. It leaves out how often the app picks the right scene for a new request. [Results for each layout](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/movement-layouts.json)
+
+## Why the app uses movement models
+
+We compared three ways to control the arm from the same **30 simulated starts across six familiar task descriptions**. The destinations were at similar distances and angles.
+
+| Method | Tasks completed |
+| --- | ---: |
+| SmolVLA with generated weights alone | 1/30 |
+| Learned movements with SmolVLA choosing the direction | 23/30 |
+| Learned movements with the direction read from the original arm command | 30/30 |
+
+The last method motivated v0.2.0. That earlier experiment used fixed command templates and ran before the foreground filter and final wrist correction. It did not test free-form requests or all 273 scenes. [Paired results and limitations](docs/grasp-training.md#fresh-starts-with-the-combined-system)
+
+## SmolVLA research
+
+The following experiments train generators that write changes to a SmolVLA base model. These changes are called LoRA adapters. Both the adapters and the app’s movement weights use the `.safetensors` extension. Only the adapters require a SmolVLA base model. Some commands below depend on research files in `.runs/` that the desktop installer does not download.
+
+[Model versions](https://huggingface.co/yuyanghu06/weight-space-decoder) · [Full-policy training](docs/full-policy-training.md) · [Synthetic data](docs/synthetic-training.md) · [Grasp experiments](docs/grasp-training.md) · [Six continued training runs](docs/convergence.md) · [Expanded training](docs/expanded-training.md)
 
 ## Earlier SO-101 simulation
 
-The [earlier study](HANDOFF.md#earlier-so-101-study) includes the earlier checkpoints, a five-second replay and results on fresh simulator starts. For the trained two-stage model, run these commands from this checkout with the saved `.runs/` directory. Use fresh output folders.
+The [earlier study](HANDOFF.md#earlier-so-101-study) describes the checkpoints, a five-second replay and results on fresh simulator starts. For the trained two-stage model, run these commands from this checkout with the saved `.runs/` directory. Use fresh output folders.
 
 ```sh
 bash examples/run-so101.sh hold .runs/my-hold
@@ -56,11 +82,11 @@ After installing the package with `pip install -e .`, run the offline dummy-data
 weight-space-decoder sanity-check --output .runs/pretrain-demo
 ```
 
-The real training command accepts `--manifest`, `--schema`, `--config` and `--output`. Its default sentence width is 768, with 512 and 256 available through `--embedding-dim`. The guide includes a complete training, generation and merge example. [Dataset, shapes, losses and commands](docs/pretraining.md) · [Joint-training design](docs/design.md) · [Current results](docs/synthetic-training.md)
+The real training command accepts `--manifest`, `--schema`, `--config` and `--output`. Its default sentence width is 768, with 512 and 256 available through `--embedding-dim`. The guide includes a complete training, generation and merge example. [Dataset, shapes, losses and commands](docs/pretraining.md) · [Joint-training design](docs/design.md) · [Synthetic training results](docs/synthetic-training.md)
 
-## Run the public pilot
+## Run the public LoRA pilot
 
-Use Python 3.11 or 3.12. The pilot uses five training tasks and two validation tasks drawn from public adapters. The manifest pins model and demonstration dataset revisions. The source adapters also include state or action projections outside the expert. This project imports only the listed expert weights. The source configurations identify the base repository and omit an exact base revision.
+Use Python 3.11 or 3.12 in a separate checkout so the research setup leaves the app environments intact. The pilot uses five training tasks and two validation tasks drawn from public adapters. The manifest pins model and demonstration dataset revisions. The source adapters also include state or action projections outside the expert. This project imports only the listed expert weights. The source configurations identify the base repository and omit an exact base revision.
 
 ```sh
 uv venv --python 3.12 .venv

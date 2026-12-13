@@ -1,7 +1,7 @@
 [project]
 name = "weight-space-decoder"
-version = "0.1.0"
-description = "Generate SmolVLA Action Expert LoRA weights from task descriptions"
+version = "0.2.0"
+description = "Run SO-101 movement models in simulation and experiment with text-conditioned SmolVLA weights"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "torch>=2.7,<3",

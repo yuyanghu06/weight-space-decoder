@@ -9,43 +9,43 @@ from pathlib import Path
 import sys
 from tempfile import mkdtemp
 
-from .so101 import JOINTS, START, SO101Sim
+import numpy as np
+
+from .so101 import JOINTS, LIMITS, START, SO101Sim
 from .synthetic_scene import FPS, FRAMES
 
-CHECKPOINT = Path(".runs/hackathon/generator.pt")
+MOVEMENT = "movement-v1"
 PROFILE = Path("examples/simulation-profile.json")
 DESKTOP_ROOT = Path(".runs/desktop")
 DESKTOP_FRAMES = 3 * FRAMES
 
-CANONICAL_SIMILARITY = 0.97
 # Heuristic from the local prompt checks. A low score means the selected
 # scene may describe a different task, so withhold its pass/fail label.
 SCORE_SIMILARITY = 0.92
 
 
 def generate(directory):
-    from .demo import generate_embedded, load
-    from .desktop_environments import find_scene
+    from .desktop_environments import find_scene, movement_scene
+    from .movement import CHECKPOINT, export_movement
     from .study import embed
     from .text import TextConfig
 
     prompt = (directory / "prompt.txt").read_text().strip()
-    net, saved = load(CHECKPOINT)
-    text = embed([{"capability_description": prompt}], TextConfig(**saved["text"]))
-    scene = find_scene(text)
-    skill, task = scene["skill"], scene["task"]
+    text = embed([{"capability_description": prompt}], TextConfig(representation="pooled"))
+    scene, direction = movement_scene(find_scene(text), prompt)
+    task = scene["task"]
     similarity = scene["similarity"]
-    # A nearby scene supplies the setting for the test. Only close matches
-    # to the original two demos use a trained description for generation.
-    use_demo = skill in ("hold", "place") and similarity >= CANONICAL_SIMILARITY
-    if use_demo:
-        index = saved["ids"].index(f"sim-{skill}")
-        text = saved["embeddings"][index : index + 1]
     adapter = directory / "adapter.safetensors"
-    generate_embedded(net, saved, text, adapter, direct=True)
+    late = direction != 0
+    export_movement(CHECKPOINT, adapter, direction, late=late)
     return {
         "id": directory.name,
-        "skill": skill,
+        "model_kind": MOVEMENT,
+        "skill": scene["skill"],
+        "direction": direction,
+        "late": late,
+        "planned_steps": FRAMES,
+        "simulation_steps": DESKTOP_FRAMES,
         "bytes": adapter.stat().st_size,
         "description": prompt,
         "checkpoint": str(CHECKPOINT),
@@ -53,8 +53,7 @@ def generate(directory):
         "similarity": similarity,
         "scene_description": scene["description"],
         "matched_description": scene["matched_description"],
-        "used_demo_embedding": use_demo,
-        "scored": similarity >= SCORE_SIMILARITY and (task is None or task["scored"]),
+        "scored": similarity >= SCORE_SIMILARITY and task["scored"],
         "task": task,
         "simulationError": None,
     }
@@ -141,15 +140,54 @@ def measured_trace(record, skill):
         }
 
 
-def simulate(directory):
+def _movement_record(generated, adapter):
+    """Predict once from the initial wrist view and optionally refine the turn after lifting."""
+    from .desktop_environments import simulation
+    from .movement import OBSERVE, load_movement
+
+    controller = load_movement(adapter)
+    if controller.direction != generated["direction"] or controller.late != generated["late"]:
+        raise ValueError("Movement weights do not match the selected task.")
+    seed = 9_000_000 + int(generated["id"]) % 2**32
+    task = generated["task"]
+    low, high = np.array(LIMITS).T
+    with simulation(task, seed) as sim:
+        initial = sim.state
+        raw = controller.plan(initial, sim.wrist_image())
+        path = np.clip(raw, low, high)
+        clipped = path != raw
+        record = {
+            "model_kind": MOVEMENT, "seed": seed, "task": task, "command": task["command"],
+            "joint_names": JOINTS, "fps": FPS, "initial_rad": initial.tolist(),
+            "wrist_frames": [0], "planned_steps": FRAMES,
+            "targets_rad": [], "states_rad": [], "object_xyz": [],
+        }
+        for frame in range(DESKTOP_FRAMES):
+            if controller.late and frame == OBSERVE:
+                raw = controller.adjust(path, sim.state, sim.wrist_image())
+                path = np.clip(raw, low, high)
+                clipped[frame:] |= path[frame:] != raw[frame:]
+                record["wrist_frames"].append(frame)
+            # Keep the final target while MuJoCo continues checking for slips and settling.
+            action = path[min(frame, FRAMES - 1)]
+            record["targets_rad"].append(action.tolist())
+            record["states_rad"].append(sim.state.tolist())
+            record["object_xyz"].append(sim.object_xyz.tolist())
+            sim.step(action)
+        record["clipped_joint_values"] = int(np.count_nonzero(clipped))
+        record["metrics"] = sim.metrics()
+    return record
+
+
+def _legacy_record(generated, adapter):
+    """Recheck v3 LoRAs exported by earlier installations."""
     from .policy import Profile, SO101Policy, rollout
     from .sim_skills import COMMAND
 
-    generated = json.loads((directory / "generate.json").read_text())
     skill = generated["skill"]
     policy = SO101Policy(
         Profile.load(PROFILE),
-        directory / "adapter.safetensors",
+        adapter,
         seed=17,
         num_steps=1,
         fixed_noise=True,
@@ -164,11 +202,22 @@ def simulate(directory):
         with simulation(task, seed) as sim:
             (record,) = play(policy, task, [sim], frames=DESKTOP_FRAMES)
         record.update(task=task, command=task["command"], joint_names=JOINTS, fps=FPS)
+        return record
+    return rollout(policy, COMMAND, frames=DESKTOP_FRAMES, replan=50)
+
+
+def simulate(directory):
+    generated = json.loads((directory / "generate.json").read_text())
+    adapter = directory / "adapter.safetensors"
+    if generated.get("model_kind") == MOVEMENT:
+        record = _movement_record(generated, adapter)
+    elif "model_kind" not in generated:
+        record = _legacy_record(generated, adapter)
     else:
-        record = rollout(policy, COMMAND, frames=DESKTOP_FRAMES, replan=50)
+        raise ValueError("Unsupported saved model format.")
     record["scored"] = generated["scored"]
     (directory / "targets.json").write_text(json.dumps(record, allow_nan=False))
-    return measured_trace(record, skill)
+    return measured_trace(record, generated["skill"])
 
 
 def check_saved(run_id, saved_adapter):

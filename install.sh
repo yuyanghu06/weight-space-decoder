@@ -41,10 +41,10 @@ sys.exit(sys.prefix == sys.base_prefix or sys.version_info[:2] != (3, 12) or pla
     uv pip install --python "$python" "$@"
 }
 
-printf 'Preparing the generator and the separate LeRobot environment…\n'
+printf 'Preparing the text encoder and the separate simulation environment…\n'
 mkdir -p .runs
-prepare_python .venv -r pyproject.toml
-prepare_python .runs/policy-env 'lerobot[smolvla]==0.5.1' 'av==15.1.0' pyarrow
+prepare_python .venv -r pyproject.toml 'safetensors>=0.8,<1'
+prepare_python .runs/policy-env 'safetensors>=0.8,<1' 'lerobot[smolvla]==0.5.1' 'av==15.1.0' pyarrow
 
 # Match the offline desktop launcher. Store no weights inside the app bundle.
 export PYTHONPATH=.:.runs/policy-eval-mujoco
@@ -52,23 +52,13 @@ policy_python=.runs/policy-env/bin/python
 printf 'Fetching missing files for the pinned SO-101 arm…\n'
 "$policy_python" -m weight_space_decoder.so101 fetch
 
-load_policy() {
-    "$policy_python" - <<'PY'
-from weight_space_decoder.desktop import PROFILE
-from weight_space_decoder.policy import Profile, SO101Policy
-
-SO101Policy(Profile.load(PROFILE), num_steps=1, fixed_noise=True, draws=8)
-PY
-}
-
-printf 'Checking the SmolVLA base model and tokenizer…\n'
-if ! HF_HUB_OFFLINE=1 load_policy >/dev/null 2>&1; then
-    printf 'Loading missing SmolVLA files from Hugging Face…\n'
-    HF_HUB_OFFLINE=0 load_policy
-fi
-
-printf 'Preparing the generator, text encoder and simulation scenes…\n'
+printf 'Preparing the movement model, text encoder and simulation scenes…\n'
 HF_HUB_OFFLINE=0 .venv/bin/python -m weight_space_decoder.install_models
+HF_HUB_OFFLINE=1 "$policy_python" - <<'PY'
+from weight_space_decoder.movement import CHECKPOINT, validate_bundle
+
+validate_bundle(CHECKPOINT)
+PY
 
 printf 'Building the Mac app…\n'
 cd app

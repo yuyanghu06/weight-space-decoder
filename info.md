@@ -6,7 +6,7 @@
 - `docs/` contains the model design and milestone history template.
 - `milestones/` records what has been implemented and verified.
 - [HANDOFF.md](HANDOFF.md) gives the current results, runnable examples and links to local evidence. The SO-101 source lists, rewordings, profile and launch script are in `examples/`. Generated checkpoints, physics recordings, downloaded assets and isolated environments are under `.runs/`. Keep that folder to use the checked models.
-- Start with [DEMO.md](DEMO.md) for the hackathon video, live commands and direct weight generator. The [handoff](HANDOFF.md) summarizes the latest training and preserves the [earlier study](HANDOFF.md#earlier-so-101-study).
-- [The Mac app](app/info.md) runs the original v3 generator, saves the generated weights, and shows the simulated arm in a Three.js window.
+- Start with [DEMO.md](DEMO.md) for the hackathon video, live walkthrough and earlier SmolVLA research commands. The [handoff](HANDOFF.md) summarizes the latest training and preserves the [earlier study](HANDOFF.md#earlier-so-101-study).
+- [The Mac app](app/info.md) uses the v0.2.0 movement model to pick up an object and hold it or place it to the left or right. You can replay the simulation in Three.js and save the weights for that movement.
 
 Run [install.sh](install.sh) from an Apple Silicon Mac to fetch the pinned models from Hugging Face and build the desktop alpha.

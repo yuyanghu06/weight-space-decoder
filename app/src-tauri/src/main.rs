@@ -83,6 +83,13 @@ struct Download {
     project: PathBuf,
     id: String,
     scene_id: String,
+    // Version 0.1 stored no movement fields. Preserve its saved LoRA guide.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direction: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    late: Option<bool>,
 }
 
 fn read_download(data: &Path) -> Option<Download> {
@@ -120,6 +127,9 @@ fn save_adapter(
         project: project().to_owned(),
         id: id.to_owned(),
         scene_id: scene.to_owned(),
+        model_kind: model["model_kind"].as_str().map(str::to_owned),
+        direction: model["direction"].as_i64(),
+        late: model["late"].as_bool(),
     };
 
     // Stage the complete copy and both records before publishing anything.
@@ -157,7 +167,7 @@ async fn download(window: tauri::WebviewWindow, id: String) -> Result<Option<Dow
     let mut dialog = rfd::AsyncFileDialog::new()
         .set_parent(&window)
         .add_filter("Safetensors", &["safetensors"])
-        .set_file_name(format!("smolvla-{id}.safetensors"))
+        .set_file_name(format!("so101-movement-{id}.safetensors"))
         .set_can_create_directories(true);
     if let Some(directory) = directory {
         dialog = dialog.set_directory(directory);
@@ -232,6 +242,31 @@ mod tests {
     }
 
     #[test]
+    fn saved_movement_guide_preserves_direction_and_camera_mode() {
+        let root = tempfile::tempdir().unwrap();
+        let run = root.path();
+        let data = run.join("data");
+        fs::write(run.join("adapter.safetensors"), b"movement").unwrap();
+        fs::write(
+            run.join("generate.json"),
+            r#"{"scene_id":"sim-place","model_kind":"movement-v1","direction":1,"late":true}"#,
+        )
+        .unwrap();
+        let path = run.join("so101-movement-42.safetensors");
+        let saved = save_adapter(run, "42", &data, Some(path.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(read_download(&data), Some(saved));
+        assert_eq!(
+            serde_json::to_value(read_download(&data).unwrap()).unwrap(),
+            serde_json::json!({
+                "path": path, "project": project(), "id": "42", "sceneId": "sim-place",
+                "modelKind": "movement-v1", "direction": 1, "late": true
+            })
+        );
+    }
+
+    #[test]
     fn cancel_and_failed_saves_leave_prior_download_untouched() {
         let root = tempfile::tempdir().unwrap();
         let run = root.path();
@@ -261,30 +296,30 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the local v3 checkpoint, both Python environments and model caches"]
+    #[ignore = "requires the installed movement model, both Python environments and scene index"]
     fn offline_model_roundtrip() {
-        for (prompt, expected_scene, expect_score, use_demo) in [
+        for (prompt, expected_scene, expect_score, expected_direction) in [
             (
                 "Pick up the red cube and hold it",
                 Some("sim-hold"),
                 true,
-                true,
+                Some(0),
             ),
             (
                 "Put the red cube in the right tray",
                 Some("sim-place"),
                 true,
-                true,
+                Some(1),
             ),
-            ("sort fruits", Some("bananas-plate"), false, false),
-            ("Write a letter.", None, false, false),
+            ("sort fruits", Some("bananas-plate"), false, None),
+            ("Write a letter.", None, false, None),
             (
                 "Hold the green toy.",
                 Some("synth-green-toy-hold-right-plain"),
                 true,
-                false,
+                Some(0),
             ),
-            ("hold", Some("sim-hold"), false, false),
+            ("hold", Some("sim-hold"), false, Some(0)),
         ] {
             let model = generate(prompt.into()).unwrap();
             let id = model["id"].as_str().unwrap();
@@ -292,7 +327,13 @@ mod tests {
             let scene = model["scene_id"].as_str().unwrap();
             let similarity = model["similarity"].as_f64().unwrap();
             assert_eq!(model["description"], prompt);
-            assert_eq!(model["used_demo_embedding"], use_demo);
+            assert_eq!(model["model_kind"], "movement-v1");
+            assert_eq!(model["planned_steps"], 150);
+            assert_eq!(model["simulation_steps"], 450);
+            assert!(model["late"].is_boolean());
+            if let Some(direction) = expected_direction {
+                assert_eq!(model["direction"], direction);
+            }
             assert_eq!(model["scored"], expect_score);
             assert!(model["scene_description"].is_string());
             assert!(model["matched_description"].is_string());
@@ -303,11 +344,14 @@ mod tests {
                 &dir,
                 id,
                 &dir,
-                Some(dir.join(format!("smolvla-{id}.safetensors"))),
+                Some(dir.join(format!("so101-movement-{id}.safetensors"))),
             )
             .unwrap()
             .unwrap();
             assert_eq!(saved.scene_id, scene);
+            assert_eq!(saved.model_kind.as_deref(), Some("movement-v1"));
+            assert_eq!(saved.direction, model["direction"].as_i64());
+            assert_eq!(saved.late, model["late"].as_bool());
             assert_eq!(
                 fs::read(saved.path).unwrap(),
                 fs::read(dir.join("adapter.safetensors")).unwrap()
@@ -316,8 +360,7 @@ mod tests {
             assert_eq!(trace["frames"].as_array().unwrap().len(), 451);
             assert_eq!(trace["fps"], 30);
             assert_eq!(trace["success"].is_boolean(), model["scored"]);
-            if use_demo {
-                assert!(matches!(scene, "sim-hold" | "sim-place"));
+            if expect_score && matches!(scene, "sim-hold" | "sim-place") {
                 assert_eq!(trace["success"], true);
             }
             if model["skill"] == "direct" {

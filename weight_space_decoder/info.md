@@ -1,5 +1,17 @@
 # Python source
 
+## Mac app
+
+[install_models.py](install_models.py) downloads and verifies the movement weights and scene lists for [the Mac app](../app/info.md). The single `.runs/movement/movement.safetensors` file contains the pickup, left, right, hold and wrist correction weights.
+
+`desktop_catalog.py` lists 33 original settings and 240 from the expanded study. `desktop_original.py` and `desktop_expanded.py` describe the surface, object, destination and intended action. [desktop_environments.py](desktop_environments.py) builds the layouts in `.runs/desktop-scenes/` and ranks descriptions and shorter examples by cosine similarity to the request. An explicit request to hold or place on a particular side can override the matched direction. `desktop_props.py` adds scenery. Each preview has one movable object. `desktop_scene.py` contains the earlier parser used in tests.
+
+[movement.py](movement.py) validates the weights and exports just the selected movement with the pickup and, for placements, wrist correction. It filters low-saturation pixels in the initial wrist view, reads the six joint angles, and predicts 62 pickup commands and 88 to finish. After 88 commands in total, placements use a second wrist view and measured angles to adjust the shoulder turn.
+
+[desktop.py](desktop.py) runs the exported model in MuJoCo. It keeps the last target for 300 more steps and records the measured arm and object positions. The `check-saved` command verifies a download against the original run and repeats that simulation in a fresh folder. Older v3 LoRAs use a separate SmolVLA replay path.
+
+## SmolVLA research
+
 `adapters.py` defines the ordered layer schema, weight token layout, singular value decomposition and update loss. `data.py` reads split manifests. `smolvla.py` imports standard PEFT checkpoints and exports a regular LeRobot policy. `text.py` encodes each description with the text model pinned in the checkpoint. `models.py` defines the planner and causal decoder. `training.py` runs warm-up, calls joint training, evaluates models and generates adapters. `joint.py` propagates adapter reconstruction error through both networks and retains the best checkpoint until validation loss rises. `cli.py` exposes these commands.
 
 `rollout.py` generates an entire adapter from text and sampled noise while preserving its gradient. `text_training.py` trains on the error in the completed adapter and stops at the first increase in held-out prompt-only error.
@@ -23,21 +35,18 @@ For the 37-layer SO-101 study, `corpus.py` verifies and prepares public factors.
 `policy_eval.py` scores radian targets against recorded actions. `specialist.py` saves and reloads merged controllers that keep only the tokens used by one fixed command. See [the training guide](../docs/so101-training.md).
 
 `export_peft.py` converts the generated file into an adapter config and SafeTensors file for Hugging Face PEFT without changing the effective scale.
-- The [hackathon demo](../DEMO.md) uses direct.py to encode weight changes, diffuse a plan and predict both LoRA matrices in layer order. demo.py trains, calibrates and generates. behavior.py measures joint error from saved features or a full SmolVLA forward pass. reach.py uses that full pass to update the weight writers.
+
+The [earlier v3 demo](../DEMO.md#earlier-v3-demonstration) uses direct.py to encode weight changes, diffuse a plan and predict both LoRA matrices in layer order. demo.py trains, calibrates and generates. behavior.py measures joint error from saved features or a full SmolVLA forward pass. reach.py uses that full pass to update the weight writers.
 
 `continue_training.py` resumes the diffusion planner, layer decoder and weight writers from a movement-tuned generator. It gives each public task equal weight, preserves the two simulated skill outputs at each check, and saves the best and last models separately. See [the stopping rule and results](../docs/convergence.md).
 
-[Simulated training](../milestones/synthetic/info.md) starts with synthetic_tasks.py and synthetic_objects.py. They list the six task families and keep each policy description separate from the command given to the arm.
+[Simulated training](../docs/synthetic-training.md) starts with synthetic_tasks.py and synthetic_objects.py. They list the six task families and keep each policy description separate from the command given to the arm.
 
 synthetic_scene.py records simulated trajectories and wrist views. synthetic_fit.py learns the last action layer of each task adapter. synthetic_rollout.py loads each adapter on a clean copy of the base weights and measures completion on fresh starts. [Setup and limitations](../docs/synthetic-training.md)
 
 synthetic_expansion.py adds new settings while preserving the original 60. synthetic_baseline.py lists shared defaults. synthetic_collect.py extends each task to 50 successful episodes. synthetic_stream.py fits complete tasks as they arrive.
 
-synthetic_train.py loads the exact v3 checkpoint and continues it on 240 training settings. The first 100 updates use scene hints. The last 500 use plain capability descriptions. It selects by the six validation settings and separately exports adapters for the six test settings. desktop.py handles local generation and measured simulation for [the Mac app](../app/info.md). desktop_scene.py contains the earlier command parser used in test fixtures. The app now chooses a scene using embeddings. The simulator supplies the same scene to the wrist camera and the replay.
-
-desktop_catalog.py lists the 33 v3 and 240 expanded training settings. desktop_original.py and desktop_expanded.py describe the work surface, object, destination and intended action. The index includes these descriptions and shorter examples. desktop_environments.py compares the prompt to each indexed phrase by cosine similarity. Its closest match supplies the layout and original arm command. desktop_environments.py builds the layouts in .runs/desktop-scenes and loads the matching layout when simulating. desktop_props.py adds display shapes for the more complex public scenes. Each preview has a single moving object. The red cube skills use the original simulator.
-
-install_models.py checks and loads the pinned v3 generator and prepares the scene catalog. The desktop checks an exported file against the original adapter before replaying that setting in a fresh output directory. Desktop simulations use 450 actions. The research benchmark uses 150. The synthetic trainer can stop early after eight validation checks without a cumulative 0.1% improvement.
+`synthetic_train.py` continues v3 on 240 training settings. In the 600-update study, the first 100 updates used scene hints and the last 500 used plain capability descriptions. The trainer selects by six validation settings and exports adapters for six test settings. The longer run could stop after eight validation checks without a cumulative 0.1% improvement.
 
 [Full-policy training](../docs/full-policy-training.md) starts individual skills with `multilayer_study.py`. The injection and merge code in `full_inject.py` and `full_adapter.py` keeps the SmolVLA base unchanged. `multilayer.py` trains the factors. `multilayer_probe.py` and `multilayer_retry.py` measure overfitting on separate recordings and continue weak skills.
 

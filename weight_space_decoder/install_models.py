@@ -1,4 +1,4 @@
-"""Fetch only the generator and scene lists needed by the Mac app."""
+"""Fetch the movement weights and scene lists needed by the Mac app."""
 
 from hashlib import file_digest
 from pathlib import Path
@@ -7,20 +7,20 @@ from shutil import copyfile
 import torch
 from huggingface_hub import hf_hub_download
 
-from .desktop import CHECKPOINT
-from .desktop_catalog import V3_SHA
+from .desktop_catalog import V3_MANIFEST_SHA
 from .desktop_environments import build, index_scenes
-from .demo import load
+from .movement import CHECKPOINT, validate_bundle
 
 REPO = "yuyanghu06/weight-space-decoder"
-# Pin the v3 branch and the three files defining the desktop layouts.
-MODEL_REVISION = "251e2f74a44196b2a8fbcadb0a770399a130883b"
+# Pin the released movement bundle separately from the original scene lists.
+MODEL_REVISION = "fbf5f34e0e86f9fbb5d7a85a7556cb8b1559c792"
+MODEL_SHA = "f69c70e098deaf5cc18c8f40623396d03f3c288b5137c77427272e99cf53e102"
 DATA_REVISION = "b6fa749a8b257461cedeeca1cfef0d72910799dd"
 SCENES = (
     (
         "v3/manifest.jsonl",
         Path(".runs/quad-so101/varied-data/manifest.jsonl"),
-        "090f87abd5cdce8ffd52da2d48136001aac821776f26427b310b18b2769c9c01",
+        V3_MANIFEST_SHA,
     ),
     (
         "synthetic/tasks.jsonl",
@@ -54,15 +54,15 @@ def fetch(kind, revision, name, destination, sha256):
 
 
 def install():
-    fetch("model", MODEL_REVISION, "generator.pt", CHECKPOINT, V3_SHA)
-    load(CHECKPOINT)
+    fetch("model", MODEL_REVISION, "movement.safetensors", CHECKPOINT, MODEL_SHA)
+    validate_bundle(CHECKPOINT)
     for entry in SCENES:
         fetch("dataset", DATA_REVISION, *entry)
     # The scene XML embeds mesh paths specific to this checkout. Indexing also
     # loads the pinned text encoder into the local Hugging Face cache.
     catalog = build()
     index_scenes(catalog)
-    print(f"Loaded v3 and prepared {len(catalog)} local SO-101 layouts.")
+    print(f"Loaded the movement model and prepared {len(catalog)} local SO-101 layouts.")
 
 
 if __name__ == "__main__":

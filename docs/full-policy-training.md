@@ -1,12 +1,12 @@
 # Training a new SO-101 generator from scratch
 
-The desktop app uses v3. This experiment starts a separate generator from random weights. The command for training the generator takes no parent checkpoint. The existing SmolVLA robot policy and the text encoder remain fixed. V3 exports appear only in the final comparison.
+The [v0.2.0 Mac app](../app/info.md) runs a movement model. This earlier experiment starts a SmolVLA weight generator from random weights. The command for training the generator takes no parent checkpoint. The existing SmolVLA robot policy and the text encoder remain fixed. V3 exports appear only in the final comparison.
 
 The [December 13 follow-up](grasp-training.md#testing-on-six-separate-settings) measures a new generator with more values per matrix, movement training and simulation rewards on fresh starts.
 
 ## December 12 results
 
-**Neither stage completed any of the 30 held-out trials.** The desktop app stays on [v3](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/v3). V3 also completed none here. Its earlier two successful reference demos only show how it handles those particular settings.
+**Neither stage completed any of the 30 held-out trials.** The v0.1.0 app kept [v3](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/v3). V3 also completed none here. Its earlier two successful reference demos only show how it handles those particular settings.
 
 We initialized the 1,012,467,605-parameter generator from scratch and trained on 192 qualifying specialist LoRAs. The weight encoder leveled off at 520 updates. Planning and layer prediction leveled off at 1,300 updates, including 100 with scene hints. Both later stages stopped after three consecutive validation checks with no meaningful improvement. Neither used a fixed epoch count or hit a spending deadline.
 

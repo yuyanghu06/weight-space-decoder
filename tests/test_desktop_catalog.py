@@ -17,7 +17,6 @@ def rows(path):
 
 @unittest.skipUnless(
     all(path.exists() for path in (
-        ROOT / ".runs/hackathon/generator.pt",
         V3,
         EXPANDED / "tasks.jsonl",
         EXPANDED / "capabilities.jsonl",
@@ -31,6 +30,10 @@ class DesktopCatalogTests(unittest.TestCase):
 
     def test_contains_the_trained_settings_and_no_held_out_settings(self):
         self.assertEqual(Counter(r["source"] for r in self.catalog), {"v3": 33, "expanded": 240})
+        self.assertEqual(
+            [row["id"] for row in self.catalog if row["source"] == "v3"],
+            [row["id"] for row in rows(V3) if row["split"] == "train"],
+        )
         by_id = {row["id"]: row for row in self.catalog}
         self.assertEqual(len(by_id), 273)
         self.assertEqual(

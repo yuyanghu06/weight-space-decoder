@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-V3_SHA = "392b110a56cecd09a6196cf7ee2dd31cade46478bbfdff5ee5c7cefbad7dcfc0"
+V3_MANIFEST_SHA = "090f87abd5cdce8ffd52da2d48136001aac821776f26427b310b18b2769c9c01"
 
 # Each original public demonstration is represented by its movable object,
 # destination, and table. Presets can add scene-specific display props.
@@ -126,24 +126,15 @@ def _v3_row(row):
 
 
 def build_catalog():
-    """Read the exact v3 training IDs and add the expanded training settings."""
-    import torch
-
+    """Read the original scene list without requiring the old generator weights."""
     root = Path(__file__).resolve().parents[1]
-    checkpoint = root / ".runs/hackathon/generator.pt"
     v3_manifest = root / ".runs/quad-so101/varied-data/manifest.jsonl"
-    if _hash(checkpoint) != V3_SHA:
-        raise ValueError("Unexpected v3 checkpoint")
-    saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
-    if _hash(v3_manifest) != saved["manifest"]:
-        raise ValueError("V3 training manifest does not match the checkpoint")
-    original = {row["id"]: row for row in _read(v3_manifest)}
-    ids = saved["ids"]
-    if len(ids) != 33 or set(ids) != _V3.keys() | _CANONICAL.keys():
+    if _hash(v3_manifest) != V3_MANIFEST_SHA:
+        raise ValueError("Unexpected v3 training manifest")
+    original = [row for row in _read(v3_manifest) if row["split"] == "train"]
+    if len(original) != 33 or {row["id"] for row in original} != _V3.keys() | _CANONICAL.keys():
         raise ValueError("Unexpected v3 training settings")
-    if any(original[task_id]["split"] != "train" for task_id in ids):
-        raise ValueError("V3 catalog may include training rows only")
-    catalog = [_v3_row(original[task_id]) for task_id in ids]
+    catalog = [_v3_row(row) for row in original]
 
     expanded = root / ".runs/synthetic/expanded"
     tasks, clean = (_read(expanded / name) for name in ("tasks.jsonl", "capabilities.jsonl"))

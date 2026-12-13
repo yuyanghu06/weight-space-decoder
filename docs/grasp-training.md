@@ -1,6 +1,8 @@
 # Measuring where a grasp fails
 
-When an arm reaches the cube but closes too late, its average joint error can still look small. These experiments check contact, lift and task completion in MuJoCo. They use the same frozen SmolVLA base and 150 actions per trial as the [full-policy study](full-policy-training.md). They do not connect to a robot or change the model used by the desktop app.
+When an arm reaches the cube but closes too late, its average joint error can still look small. These experiments check contact, lift and task completion in MuJoCo. The generator comparisons use the same frozen SmolVLA base and 150 actions per trial as the [full-policy study](full-policy-training.md). All tests run in simulation.
+
+The [v0.2.0 Mac app](../app/info.md) uses the [learned pickup and placement](#learning-the-entire-pickup-and-placement) with a color filter and a second wrist view for placements. The app selects the direction from the prompt or the matched layout. It runs 300 additional steps at the final target to check for drops.
 
 The [public experiment data](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/tree/grasp-study) includes the expanded scene descriptions, pilot weights and paired trial records. Pilot weights include unsuccessful attempts. Only specialists that pass the simulation screen supply targets for weight matching.
 
@@ -237,7 +239,7 @@ The [96-score generator](https://huggingface.co/yuyanghu06/weight-space-decoder/
 
 The lowest weight error would have selected epoch 100. Epoch 25 finished one more task and won the simulation comparison. Three successes came from two settings, one bread placement and two toy holds. All checks reuse the same six validation settings and three starts per setting.
 
-The [movement-trained checkpoint](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-96-imitation) started at epoch 25. We used the six-example averaging setup above. At 384 examples (64 optimizer updates), it lifted eight objects and finished the same three trials. Its mean reward improved from −0.5158 to −0.5037. Three more checks through 960 examples did not beat that result. No checkpoint here changes the desktop app.
+The [movement-trained checkpoint](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-96-imitation) started at epoch 25. We used the six-example averaging setup above. At 384 examples (64 optimizer updates), it lifted eight objects and finished the same three trials. Its mean reward improved from −0.5158 to −0.5037. Three more checks through 960 examples did not beat that result. These generator checkpoints stayed experimental.
 
 ## Learning from corrections on training settings
 
@@ -336,7 +338,7 @@ Both rates and the movement model finished 10/60 on this second set. Mean reward
 
 ## Testing on six separate settings
 
-**The new model completed 8 of 90 attempts. All eight successes were lifting and holding the green stick.** It failed all 75 placement attempts. The desktop release still uses v3.
+**The new model completed 8 of 90 attempts. All eight successes were lifting and holding the green stick.** It failed all 75 placement attempts. The v0.1.0 desktop release kept v3.
 
 These are the same six test settings used in the [previous study](full-policy-training.md). Each run gave every method five fresh starts per setting. We chose the three groups of starts before testing and used identical model files across all three. The table shows 90 distinct starts per method, across six descriptions.
 
@@ -481,6 +483,8 @@ Before evaluating, we fixed both helper models, the 0.25-radian threshold and a 
 | Same helpers, generated left and right swapped | 30 | 30 | 5/30 |
 
 The generated turn picked hold for all five banana placements and two screwdriver placements. That accounts for all seven failures. The command comparison recognizes the literal left, right and hold instruction templates in this simulator. It needs no generated weights. **The movement models account for most of the improvement.** This experiment provides no evidence that the generator beats a simple direction rule on these six tasks. The five placement settings have nominal turns of 0.68–0.72 radians and the same nominal radius of 211.2 mm.
+
+The 30/30 result applies only to those starts with the original arm commands. It predates the two changes below and did not measure the app’s text matching or its performance across the 273 scenes.
 
 ### Checking different layouts
 

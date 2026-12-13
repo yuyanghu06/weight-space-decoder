@@ -1,16 +1,33 @@
-# One robot, two generated skills
+# Show the simulated arm
 
-[Play the five-second comparison](.runs/demo-show/hold-vs-place.mp4) · [Final frame](.runs/demo-show/hold-vs-place.png) · [Results from 40 runs](.runs/hackathon/grid.json)
+[Watch the v0.2.0 demo](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/Weight-Space-Decoder.mp4) · [Install on an Apple Silicon Mac](README.md#install-the-v020-alpha) · [Download the model](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/movement-v0.2.0)
 
-**What to say on stage**
+## Run the current demo
+
+1. Open Weight Space Decoder. On first launch, press any key after the final question.
+2. Type **Pick up the red cube and hold it** and press Return. The app prepares a movement model and runs MuJoCo locally. Press Play to watch the recorded motion.
+3. Go back and try **Put the red cube in the right tray**. Watch the arm lift the cube, then check whether the cube settles in the tray. Click the preview to enlarge it. Escape returns to the preview.
+4. Choose **Download** and select a new `.safetensors` filename. The next page shows the path and a copyable guide for rerunning the saved weights in that scene.
+
+The request selects a scene and a direction. The wrist camera and the arm’s six joint angles determine the pickup. The model then moves left, moves right or holds the object. For a placement, another wrist view helps correct the turn before release. The first five seconds contain the planned movement. The remaining ten keep the arm at its final target while physics continues.
+
+The preview shows the result of this run, including any miss. Each file contains the learned weights for the selected movement. The app does not train a new skill when you type. The [training comparison](docs/grasp-training.md#fresh-starts-with-the-combined-system) used six task descriptions with similar target positions. It cannot predict the success rate of arbitrary prompts.
+
+## Earlier v3 demonstration
+
+The rest of this page records the SmolVLA research demo behind v0.1.0. The scripts here require that study’s model cache, Python environments and local `.runs/` artifacts. The v0.2.0 installer prepares the movement model.
+
+The original checkout contains the five-second comparison in `.runs/demo-show/hold-vs-place.mp4`, its final frame in `.runs/demo-show/hold-vs-place.png` and results from 40 runs in `.runs/hackathon/grid.json`.
+
+**What the earlier video showed**
 
 > Both arms get the same command, “Pick up the red cube.” The description selects a trained skill, and a neural network writes a small set of weights for SmolVLA. Change those weights and the same model either holds the cube or lets go in the tray.
 
 Both scenes use the same simulated SO-101, wrist camera, initial pose, noise settings and frozen base model. The video replays the actual predicted joint targets in MuJoCo. The side view is for the audience. No physical arm is involved.
 
-## Run it on this Mac
+### Run v3 in the original research checkout
 
-From the original project folder, use the cached models and give each run a new output folder. The MP4 above is ready to play without any setup.
+From the original project folder, use the cached models and give each run a new output folder.
 
 ```sh
 export HF_HUB_OFFLINE=1
@@ -28,7 +45,7 @@ PYTHONPATH=.:.runs/policy-eval-mujoco .runs/policy-env/bin/python examples/rende
   --hold .runs/show-hold --place .runs/show-place --output .runs/comparison.mp4
 ```
 
-## What passed
+### What passed in v3
 
 | Skill | Centered start in the video | Same 20 shifted starts as the earlier model |
 |---|---|---|
@@ -37,9 +54,9 @@ PYTHONPATH=.:.runs/policy-eval-mujoco .runs/policy-env/bin/python examples/rende
 
 The checks shift the cube up to 1 cm on each axis and two starting joints by up to 0.02 radians. All 40 recordings replayed with identical metrics. No joint targets required clipping. These are repeat checks on known skills and previously used starting positions.
 
-Hold requires a two-jaw lift of at least 3 cm lasting at least one second, ending within 4 cm horizontally of the start. Place requires the lifted cube to rest in the tray without jaw contact for at least 0.30 s. The raw `replay.json` field `success` only scores placement, so it reads false for a successful hold. [Video verification](.runs/demo-show/verification.json) scores each task separately.
+Hold requires a two-jaw lift of at least 3 cm lasting at least one second, ending within 4 cm horizontally of the start. Place requires the lifted cube to rest in the tray without jaw contact for at least 0.30 s. The raw `replay.json` field `success` only scores placement, so it reads false for a successful hold. The local report `.runs/demo-show/verification.json` scores each task separately.
 
-## What changed
+### How v3 was trained
 
 I reused 31 public training adapters and the two earlier simulated skills. **No new dataset was collected.** The two simulated skills received extra training. Their target weights share 36 layers and differ at the final action layer.
 
@@ -48,9 +65,13 @@ I reused 31 public training adapters and the two earlier simulated skills. **No 
 3. The decoder uses the previous layer's prediction to calculate the next. It writes both LoRA matrices for each of 37 layers directly. It can now produce weight changes the old model could never express.
 4. [Quadrillion](https://app.quadrillion.ai/) trained the model on weight error and joint-angle error using saved SmolVLA features. I then ran one update on this Mac through SmolVLA itself using the saved wrist image and the first 50 training targets. The mean squared angle error fell **4.2%**, from 0.000404 to 0.000387 rad². That measures the first training reach only. Five validation tasks set the output scales for new descriptions.
 
-The final [generator](.runs/hackathon/generator.pt) is 61 MB. Each generated adapter is about 3 MB and requires the SmolVLA base model. [Hold weights](.runs/demo-show/hold/adapter.safetensors) · [Place weights](.runs/demo-show/place/adapter.safetensors) · [PEFT exports](.runs/hackathon/peft/) · [Training log](.runs/hackathon/train.jsonl) · [Angle loss](.runs/hackathon/reach.json)
+The final [v3 generator](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/v3) is 61 MB. Each generated adapter is about 3 MB and requires the SmolVLA base model. The local archive includes the following files.
 
-## Where it still overfits
+- Hold and place weights in `.runs/demo-show/hold/adapter.safetensors` and `.runs/demo-show/place/adapter.safetensors`
+- PEFT exports in `.runs/hackathon/peft/`
+- Training log and angle errors in `.runs/hackathon/train.jsonl` and `.runs/hackathon/reach.json`
+
+### Where v3 still overfits
 
 The demo matches a description to the closest training description and generates the weights from that text vector. It runs the two supported cube skills. Rewording either request produced the same weights. A match does not establish that the robot understands a new task.
 
@@ -61,13 +82,13 @@ For an unseen description, bypass matching with the command below. This path wri
   --direct --description 'Place the yellow block beside the green cup.' --output .runs/new.safetensors
 ```
 
-On six public tasks excluded from training and calibration, this direct path scored **0.98139** relative squared weight error. Lower is better and doing nothing scores 1. The earlier public-only generator scored 0.98736. A scaled average of training weights still did slightly better at 0.98060. The new model averaged about 0.00031 on the two simulator training targets. These numbers measure weight agreement, not task completion.
+On six public tasks excluded from training and calibration, this direct path scored **0.98139** relative squared weight error. Lower is better and doing nothing scores 1. The earlier public-only generator scored 0.98736. A scaled average of training weights still did slightly better at 0.98060. The new model averaged about 0.00031 on the two simulator training targets. These numbers measure weight agreement. Simulator trials are needed to establish task completion.
 
-The decoder can write new kinds of weight changes, but removing those new components improved weight error on all six tests. The old restriction is gone. The current examples still give the model little evidence about which changes a new task needs. [Independent audit](.runs/demo-audit/summary.md)
+The decoder can write new kinds of weight changes, but removing those new components improved weight error on all six tests. The old restriction is gone. The v3 examples gave the model little evidence about which changes a new task needs. The local audit is in `.runs/demo-audit/summary.md`.
 
-## Reproduce the run
+### Reproduce the v3 research run
 
-The ZIP includes the video, code, generator, simulated arm assets, saved measurements and results. It omits the Python environments, Hugging Face model cache and original public weights. On another machine, set up both environments from the extracted folder and leave offline mode disabled until the models are cached. The two environments use different versions of Transformers.
+The original local research archive `.runs/hackathon-demo.zip` includes the video, code, generator, simulated arm assets, saved measurements and results. It omits the Python environments, Hugging Face model cache and original public weights. On another machine, set up both environments from the extracted folder and leave offline mode disabled until the models are cached. The two environments use different versions of Transformers.
 
 ```sh
 uv venv --python 3.12 .venv

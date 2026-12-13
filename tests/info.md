@@ -1,5 +1,7 @@
 # Tests
 
+The desktop movement tests check the downloaded bundle, export one movement at a time and replay it from the saved file. They also check which way the arm moves for hold, left and right requests across the scene catalog. The installer tests check file hashes and that a new checkout can prepare the scene list without the older generator. Run the simulation tests with MuJoCo and the pinned SO-101 meshes available.
+
 Run `python -m unittest discover -s tests -v`. The tests cover canonicalization, the low-rank update loss, cached token generation, prompt masking and reproducible sampling. They also check the published rank-16 token shapes and verify a small checkpoint merge.
 
 `test_joint_training.py` applies just the matrix-product error to both output heads and checks their actual weight changes. It checks that the reference encoder stays frozen and that equal validation scores keep the earliest best checkpoint until a strict rise stops training.
@@ -27,7 +29,7 @@ The PEFT export test checks the complete layer set, base revision, scale and nam
 
 The synthetic scene tests check repeatable grasps and exclude open-jaw drops. The fitter tests compare cached movement error and gradients with the direct calculation. The rollout test checks that every method starts from the same conditions and consumes fresh observations.
 
-test_synthetic_train.py checks the parent hash, task order, exported scaling, and the saved action error against the individual calculation. test_desktop.py checks which requests use the two red-cube skills and how the measured poses and scores are returned to the window.
+test_synthetic_train.py checks the parent hash, task order, exported scaling, and the saved action error against the individual calculation. test_desktop.py checks which movement is exported and how the measured poses and scores are returned to the window.
 
 The expansion, collection, baseline and streaming tests check the split of 252 tasks, the preservation of original demonstration files and failed attempts, shared fitting settings and the ability to resume after changing machines.
 

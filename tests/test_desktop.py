@@ -12,41 +12,30 @@ import torch
 
 from weight_space_decoder import desktop
 from weight_space_decoder.desktop import (
-    CHECKPOINT,
     generate,
     measured_trace,
     simulate,
 )
 from weight_space_decoder.desktop_scene import scene_for
+from weight_space_decoder.movement import CHECKPOINT
 from weight_space_decoder.so101 import ASSETS, GOAL, START, SO101Sim, demonstration
 from weight_space_decoder.synthetic_rollout import play
 from weight_space_decoder.synthetic_scene import SyntheticScene
 
 
 class DesktopTests(unittest.TestCase):
-    def test_scene_selection_reuses_the_prompt_vector(self):
-        prompt = "Pick up the red cube and hold it."
+    def test_scene_selection_reuses_the_prompt_vector_and_exports_one_movement(self):
         text = torch.tensor([[0.1, 0.9]])
-        net = object()
-        saved = {
-            "embeddings": torch.eye(2),
-            "ids": ["sim-place", "sim-hold"],
-            "text": {"representation": "pooled"},
-        }
         task = dict(scene_for("Hold the green toy."), scene_id="toy-left")
         cases = [
-            # Changing the chosen scene, with the same prompt, tests that
-            # the bridge does not intercept a phrase by its wording.
-            ("direct", task, 1.0, text, True),
-            ("direct", dict(task, scored=False), 1.0, text, False),
-            ("direct", task, 0.919, text, False),
-            ("direct", task, 0.92, text, True),
-            ("hold", None, 0.97, saved["embeddings"][1:2], True),
-            ("place", None, 1.0, saved["embeddings"][0:1], True),
-            ("place", None, 0.96, text, True),
-            ("hold", None, 0.30, text, False),
+            ("Hold the green toy.", "direct", task, 0.92, 0, True),
+            ("Hold the green toy.", "direct", dict(task, scored=False), 1.0, 0, False),
+            ("Hold the green toy.", "direct", task, 0.919, 0, False),
+            ("Pick up the red cube and hold it.", "hold", None, 0.97, 0, True),
+            ("Put the red cube in the right tray.", "place", None, 1.0, 1, True),
+            ("Put the red cube in the left tray.", "place", None, 0.96, -1, True),
         ]
-        for skill, setting, score, expected, scored in cases:
+        for prompt, skill, setting, score, direction, scored in cases:
             match = {
                 "id": f"sim-{skill}" if setting is None else setting["scene_id"],
                 "skill": skill,
@@ -56,46 +45,102 @@ class DesktopTests(unittest.TestCase):
                 "matched_description": "A model description.",
             }
             with (
-                self.subTest(skill=skill, similarity=score, scored=scored),
+                self.subTest(prompt=prompt, similarity=score),
                 TemporaryDirectory() as tmp,
-                patch(
-                    "weight_space_decoder.demo.load", return_value=(net, saved)
-                ) as load,
                 patch("weight_space_decoder.study.embed", return_value=text) as encode,
-                patch(
-                    "weight_space_decoder.desktop_environments.find_scene",
-                    return_value=match,
-                ) as select,
-                patch("weight_space_decoder.demo.generate_embedded") as emit,
+                patch("weight_space_decoder.desktop_environments.find_scene", return_value=match) as select,
+                patch("weight_space_decoder.movement.export_movement") as emit,
             ):
                 directory = Path(tmp)
                 (directory / "prompt.txt").write_text(prompt)
                 adapter = directory / "adapter.safetensors"
                 adapter.write_bytes(b"test")
                 result = generate(directory)
-                load.assert_called_once_with(CHECKPOINT)
                 encode.assert_called_once()
-                self.assertEqual(
-                    encode.call_args.args[0], [{"capability_description": prompt}]
-                )
+                self.assertEqual(encode.call_args.args[0], [{"capability_description": prompt}])
                 self.assertEqual(encode.call_args.args[1].representation, "pooled")
                 select.assert_called_once_with(text)
-                emit.assert_called_once()
-                self.assertIs(emit.call_args.args[0], net)
-                self.assertIs(emit.call_args.args[1], saved)
-                torch.testing.assert_close(emit.call_args.args[2], expected)
-                self.assertEqual(emit.call_args.args[3], adapter)
-                self.assertEqual(emit.call_args.kwargs, {"direct": True})
+                emit.assert_called_once_with(CHECKPOINT, adapter, direction, late=bool(direction))
                 self.assertEqual(result["description"], prompt)
                 self.assertEqual(result["scene_id"], match["id"])
-                self.assertEqual(result["task"], setting)
-                self.assertEqual(result["scene_description"], match["description"])
-                self.assertEqual(
-                    result["matched_description"], match["matched_description"]
-                )
+                if direction < 0:
+                    self.assertIn("left", result["scene_description"])
+                else:
+                    self.assertEqual(result["scene_description"], match["description"])
+                self.assertEqual(result["matched_description"], match["matched_description"])
                 self.assertEqual(result["similarity"], score)
                 self.assertEqual(result["scored"], scored)
-                self.assertEqual(result["used_demo_embedding"], expected is not text)
+                self.assertEqual(result["model_kind"], "movement-v1")
+                self.assertEqual(result["direction"], direction)
+                self.assertEqual(result["late"], bool(direction))
+                self.assertEqual(result["skill"], "direct")
+                self.assertEqual(result["bytes"], 4)
+                self.assertEqual(result["planned_steps"], 150)
+                self.assertEqual(result["simulation_steps"], 450)
+                self.assertEqual(np.sign(result["task"]["pan"]), direction)
+
+    def test_new_run_reads_exported_weights_and_refines_only_after_88_commands(self):
+        task = scene_for("Put the red cube in the right tray.")
+        path = np.zeros((150, 6))
+        path[:2, 0] = 10  # Verify the same clipping for prediction and replay.
+        refined = np.full_like(path, .2)
+        refined[88, 0] = -10
+        path[-1] = .1
+        refined[-1] = .3
+        for late in (False, True):
+            metadata = dict(id="321", skill="direct", model_kind="movement-v1", direction=int(late),
+                            late=late, task=task if late else scene_for("Hold the green toy."), scored=True)
+            with (
+                self.subTest(late=late),
+                TemporaryDirectory() as tmp,
+                patch("weight_space_decoder.desktop_environments.simulation") as scene,
+                patch("weight_space_decoder.movement.load_movement") as load,
+                patch.object(desktop, "measured_trace") as replay,
+            ):
+                directory = Path(tmp)
+                (directory / "generate.json").write_text(json.dumps(metadata))
+                sim = scene.return_value.__enter__.return_value
+                sim.state = np.zeros(6)
+                sim.object_xyz = np.zeros(3)
+                sim.metrics.return_value = {"success": True}
+                sim.wrist_image.side_effect = lambda: sim.step.call_count
+                model = load.return_value
+                model.direction, model.late = int(late), late
+                model.plan.return_value = path
+                model.adjust.return_value = refined
+                trace = simulate(directory)
+                load.assert_called_once_with(directory / "adapter.safetensors")
+                model.plan.assert_called_once_with(sim.state, 0)
+                if late:
+                    model.adjust.assert_called_once()
+                    correction_path, state, frame = model.adjust.call_args.args
+                    np.testing.assert_array_equal(correction_path, np.clip(path, *np.array(desktop.LIMITS).T))
+                    self.assertIs(state, sim.state)
+                    self.assertEqual(frame, 88)
+                else:
+                    model.adjust.assert_not_called()
+                self.assertIs(trace, replay.return_value)
+                record = json.loads((directory / "targets.json").read_text())
+                replay.assert_called_once_with(record | {"joint_names": desktop.JOINTS}, "direct")
+                self.assertEqual(record["wrist_frames"], [0, 88] if late else [0])
+                self.assertEqual(sim.wrist_image.call_count, len(record["wrist_frames"]))
+                self.assertEqual(sim.step.call_count, 450)
+                self.assertEqual(record["clipped_joint_values"], 3 if late else 2)
+                targets = np.array(record["targets_rad"])
+                np.testing.assert_array_equal(targets[:2, 0], desktop.LIMITS[0][1])
+                np.testing.assert_array_equal(targets[2:88], 0)
+                self.assertEqual(targets[88, 0], desktop.LIMITS[0][0] if late else 0)
+                np.testing.assert_array_equal(targets[89:149], .2 if late else 0)
+                np.testing.assert_array_equal(targets[149:], .3 if late else .1)
+
+    def test_downloaded_movement_must_match_the_direction_of_the_run(self):
+        with TemporaryDirectory() as tmp, patch("weight_space_decoder.movement.load_movement") as load:
+            metadata = dict(model_kind="movement-v1", direction=-1, late=True)
+            directory = Path(tmp)
+            (directory / "generate.json").write_text(json.dumps(metadata))
+            load.return_value.direction = 1
+            with self.assertRaisesRegex(ValueError, "do not match"):
+                simulate(directory)
 
     @unittest.skipUnless(
         importlib.util.find_spec("mujoco") and (ASSETS / "so101.xml").exists(),
