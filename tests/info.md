@@ -44,3 +44,5 @@ The `test_multilayer*` suite covers specialist screening, retries, direct weight
 The `test_grasp_*` checks cover how the camera lines up with the next action, how corrections exclude deliberate misses, and whether movement errors reach the generator through a frozen robot model. They check paired starts, gripper timing, layout separation, specialist retries and exact restoration of compressed weights. `test_wide_output.py` checks the new decoder and compatibility with saved checkpoints. Run the MuJoCo tests in the policy environment.
 
 The timing checks compare both fresh and time-aligned wrist predictions with the original open-loop segment. The accumulation test compares a multi-task update against the average gradient computed directly.
+
+`test_grasp_retry.py` checks continuation, pairing and admission. `test_grasp_distill.py` checks score and trace integrity, training-only selection, frozen parameters and early stopping.

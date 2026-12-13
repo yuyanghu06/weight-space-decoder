@@ -221,3 +221,40 @@ python -m weight_space_decoder.grasp_scale train --pool "$D/pool" --source-root 
   --actions-per-observation 50 --retry-epochs 3 --retry-lr 0.000003 --keep-pending \
   --prefetch --device cuda
 ```
+
+## Why we stopped the wider generator early
+
+The [96-score generator](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-96-supervised) started from random weights. It has 1,018,061,920 parameters and uses the same 192 qualified specialists. Pretraining stopped after 580 encoder updates and 1,950 planner updates. The first 100 planner updates included hints. The remaining prompts described capabilities alone.
+
+| Weight training epochs | Weight error | Completed on validation | Lifted 3 cm |
+| ---: | ---: | ---: | ---: |
+| 25 | 0.2371 | 3/18 | 7/18 |
+| 50 | 0.2357 | 0/18 | 7/18 |
+| 75 | 0.2346 | 2/18 | 7/18 |
+| 100 | 0.2336 | 2/18 | 8/18 |
+
+The lowest weight error would have selected epoch 100. Epoch 25 finished one more task and won the simulation comparison. Three successes came from two settings, one bread placement and two toy holds. All checks reuse the same six validation settings and three starts per setting.
+
+The [movement-trained checkpoint](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/grasp-96-imitation) started at epoch 25. We used the six-example averaging setup above. At 384 examples (64 optimizer updates), it lifted eight objects and finished the same three trials. Its mean reward improved from −0.5158 to −0.5037. Three more checks through 960 examples did not beat that result. No checkpoint here changes the desktop app.
+
+## Learning from corrections on training settings
+
+The following optional step uses the scores and simulation traces from a completed `grasp_probe` run. Use the exact checkpoint that produced the probe. Each selected training prompt has a prediction and a version adjusted to match recorded actions. Compare both on the same starts. Use the adjusted version only if the average squared error in the recorded movements fell and completions did not fall. Otherwise keep the original prediction as its target. The other admitted training prompts have a smaller penalty for moving away from their original predictions.
+
+```bash
+python -m weight_space_decoder.grasp_distill "$A" "$E" "$G/supervised.pt" "$D/probe50" "$G/distilled.pt" \
+  --profile "$P" --scratch "$D/scratch" --device cuda --batch-size 24 --regularizer .1
+```
+
+Only the part that turns the plan into layer scores is updated. The text encoder and planner remain frozen. Selection uses validation tasks. The test tasks stay separate.
+
+## Continuing a weak specialist
+
+Keep the complete output folder from `grasp_scale train --keep-pending`, including the compact weights, task records and traces. Each retry reconstructs the latest pending weights and regenerates the same recordings, verifying their checksums before training. The following example adds four epochs at a smaller learning rate.
+
+```bash
+python -m weight_space_decoder.grasp_retry --prior "$D/extra" --pool "$D/pool" \
+  --profile "$P" --output "$D/retry" --scratch "$D/scratch" --epochs 4 --lr .000001 --device cuda
+```
+
+The old and new policies see the same five fresh starts. Admission requires four successes on a separate five starts. A verified rescue additionally requires moving from below four to at least four in the paired comparison. A lower training error alongside fewer paired successes is a warning about overfitting. Keep those weights and traces for review.

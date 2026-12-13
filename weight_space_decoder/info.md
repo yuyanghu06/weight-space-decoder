@@ -50,3 +50,5 @@ The [grasp study](../docs/grasp-training.md) uses `grasp_compare` to separate co
 `grasp_generator` combines weight matching with predicted movement error. `grasp_behavior` aligns measured joints and camera views. `grasp_decode` and `grasp_inject` let movement error flow through frozen SmolVLA. `grasp_objective` measures grasp quality, and `grasp_probe` tests direct score fitting on a single training task.
 
 Use `grasp_basis` to repeat a reconstruction with 64 or 96 scores on matching starts. In `grasp_generator`, `--tasks-per-update 6` averages six tasks before each optimizer step. The interval between checks still counts individual examples.
+
+`grasp_retry` continues a pending specialist from the latest saved weights. It compares the original and updated versions on matching starts, then checks qualification separately. `grasp_distill` trains the score decoder on verified changes from `grasp_probe`. It never uses test tasks to select a checkpoint.
