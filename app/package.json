@@ -1,6 +1,6 @@
 {
   "name": "weight-space-decoder",
-  "version": "0.3.0",
+  "version": "0.4.0-beta.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
+    "mediabunny": "1.66.7",
     "three": "0.187.0"
   },
   "devDependencies": {

@@ -122,7 +122,7 @@ function addProps(bodies: THREE.Group, parts: ScenePart[]) {
   }
 }
 
-export async function loadScene(trace: Trace) {
+export async function loadScene(trace: Trace, preserveDrawingBuffer = false) {
   const { scene: bodies } = await new GLTFLoader().loadAsync(armUrl);
   const shell = new THREE.MeshStandardMaterial({
     color: 0xdeddd8, roughness: 0.38, metalness: 0.09,
@@ -151,6 +151,8 @@ export async function loadScene(trace: Trace) {
     const step = Math.floor(frame);
     const blend = frame - step;
     for (const part of bodies.children) {
+      // The painted pull target is fixed directly to the world, with no moving body.
+      if (part.name === "world") continue;
       const a = frames[step][part.name];
       const b = frames[Math.min(step + 1, end)][part.name];
       part.position.fromArray(a).lerp(nextPosition.fromArray(b), blend);
@@ -182,7 +184,7 @@ export async function loadScene(trace: Trace) {
   scene.background = new THREE.Color(0xeeede7);
   const table = tabletop(trace.scene?.table !== "plain");
   scene.add(table, bodies);
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer });
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 0.86;
   renderer.shadowMap.enabled = true;

@@ -1,5 +1,23 @@
 # Documentation
 
+[General behavior beta](general-beta.md) covers the three-at-a-time training runs, regression checks and what each simulation input provides.
+
+[Fixed prompt validation](fixed-prompt-validation.md) compares one file across fresh layouts, including shared tests of six box checkpoints.
+
+[Visual color sorting](general-sorting.md) explains how a single generated file controls a fresh table of objects and how to compare the same file across 12,000 scenes.
+
+[Testing generated movement weights](generated-movement-tests.md) compares 150 familiar and 150 held-out requests, isolates the learned movement corrections and tests longer sorting sequences.
+
+[Generalizing across descriptions](description-training.md) reports how often a new opening or a full rewrite leads to successful movement, including order errors in sorting.
+
+[Targeted retraining](targeted-retraining.md) explains how we trained on the 263 missed tasks one at a time, kept separate starts for each and tested the same request with different wording.
+
+[Expanded 100M generator](expanded-generator.md) covers training on 592 policies, reproducing the benchmark and exporting generated movements.
+
+[Seven simulated behaviors](skill-training.md) explains collection, fitting, evaluation and replay for 448 new movement policies.
+
+[The 100M generator](hybrid-training.md) describes the separate diffusion experiment, stopping decisions, simulation results and export command.
+
 [Full movement generation](movement-generation.md) covers training, exporting and checking the new simulation-only generator. It includes the results for held-out tasks and the path to each local model.
 
 `design.md` describes the exact inputs, model shapes, losses, training order and offline export. `templates/history-entry.md` is the template for milestone history entries.

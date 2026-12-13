@@ -1,8 +1,24 @@
 # Tests
 
+Run `python -m unittest discover -s tests -p "test_general*.py"` for the beta. These tests cover tracked geometry, movements, simulation measurements, disjoint prompt and layout splits, and the frozen-file evaluation. Real model trials are separate.
+
+For [color sorting](../docs/general-sorting.md), run `python -m unittest discover -s tests -p "test_sorting*.py"`. These checks cover all layouts, camera measurements, movement prediction, generated files, swapping box colors, physical scoring and saved replays. The desktop and skill suites cover scene matching and rolling-ball physics.
+
+Run `python -m unittest discover -s tests -p "test_probe*.py"` for the [generated weight tests](../docs/generated-movement-tests.md). They check task pairing and overlap, file integrity, partial sequences and the physical completion criteria for three pickups.
+
+The [language experiment](../docs/description-training.md) uses the `test_language*.py` and `test_paraphrase*.py` suites. They check prompt details, split isolation, attention and padding, loading the paired weights and scoring the same simulation starts.
+
+Run `python -m unittest discover -s tests -p "test_retry*.py"` for the [targeted retraining checks](../docs/targeted-retraining.md). These cover cohort selection, split boundaries, independent task updates, wrist-view fitting, saving and loading, and paired scoring.
+
+The [expanded model tests](../docs/expanded-generator.md) check both gradients, the text and movement order, the two file formats, the reward signs and the matched evaluation. Run `python -m unittest discover -s tests -p 'test_expanded*.py'` with the simulation dependencies available.
+
+[Movement skill tests](../docs/skill-training.md) check independent physics replay, failed controls, distinct settings, data separation and saved movement weights.
+
+The hybrid tests cover the [100M experiment](../docs/hybrid-training.md). They verify the exact parameter count, prompt embedding, training separation, denoising steps, feedback between weight groups, reward updates, simulator inputs and policy export.
+
 The [full movement generation tests](../docs/movement-generation.md) check data separation, task-specific tuning, gradients from the simulated commands to the text network, camera correction, reward signs, validation stopping and standalone export. The benchmarks measure physical outcomes in MuJoCo separately from these calculation checks.
 
-The desktop tests verify that policy generation finishes before scene selection, that each new policy uses both wrist views, and that older downloads still replay. The installer tests check the pinned generator and scene files. Run `node --test agentPrompt.test.ts` in `app/` for the three saved-model guides. The [native integration test](../app/src-tauri/src/info.md) compares actual generated pickup, transfer and correction tensors across requests for the same scene. Run the simulation tests with MuJoCo and the pinned SO-101 meshes available.
+The desktop tests verify that policy generation finishes before scene selection, that each new policy uses both wrist views, and that older downloads still replay. The installer tests check the pinned generator and scene files. Run `node --test agentPrompt.test.ts` in `app/` for the four saved-model guides. The [native integration test](../app/src-tauri/src/info.md) checks one- and two-movement downloads and playback in development. The release version compares generated tensors for different requests in the same scene. `test_desktop_103m.py` checks the model switch, scene independence and two-cube replay. `test_desktop_research_scenes.py` checks the separate scene index. Run the simulation tests with MuJoCo and the pinned SO-101 meshes available.
 
 Run `python -m unittest discover -s tests -v`. The tests cover canonicalization, the low-rank update loss, cached token generation, prompt masking and reproducible sampling. They also check the published rank-16 token shapes and verify a small checkpoint merge.
 

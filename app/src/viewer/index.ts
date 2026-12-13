@@ -1,6 +1,6 @@
-/** A visual shape mounted in the movable object or destination's local frame. */
+/** A shape in its named MuJoCo body's local coordinates. */
 export type ScenePart = {
-  body: "block" | "slot";
+  body: string;
   type: "box" | "sphere" | "ellipsoid" | "cylinder" | "capsule";
   size: number[];
   pos: number[];

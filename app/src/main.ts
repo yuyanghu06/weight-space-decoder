@@ -7,7 +7,6 @@ import type { Trace, mountPreview } from "./viewer";
 
 type Model = {
   id: string;
-  skill: "hold" | "place" | "direct";
   simulationError: string | null;
 };
 type Screen = "start" | "loading" | "result" | "simulation" | "handoff";
@@ -15,10 +14,13 @@ type Screen = "start" | "loading" | "result" | "simulation" | "handoff";
 const prompt = document.querySelector<HTMLInputElement>("#prompt")!;
 const generate = document.querySelector<HTMLButtonElement>("#generate")!;
 const download = document.querySelector<HTMLButtonElement>("#download")!;
+const downloadVideo = document.querySelector<HTMLButtonElement>("#download-video")!;
+const videoProgress = document.querySelector<HTMLElement>("#video-progress")!;
 const test = document.querySelector<HTMLButtonElement>("#test")!;
 const card = document.querySelector<HTMLElement>("#preview-card")!;
 const play = document.querySelector<HTMLButtonElement>("#play")!;
 const back = document.querySelector<HTMLButtonElement>("#back")!;
+const simulation = document.querySelector<HTMLElement>("#simulation")!;
 const stage = document.querySelector<HTMLElement>("#stage")!;
 const error = document.querySelector<HTMLElement>("#error")!;
 const savedGuide = document.querySelector<HTMLButtonElement>("#saved-guide")!;
@@ -31,7 +33,6 @@ const result = document.querySelector<HTMLElement>("#result")!;
 const preview = document.querySelector<HTMLElement>("#preview")!;
 const previewError = document.querySelector<HTMLElement>("#preview-error")!;
 const [generating, simulating] = document.querySelectorAll("#progress span");
-const outcome = document.querySelector<HTMLElement>("#outcome")!;
 let model: Model;
 let trace: Trace | undefined;
 let player: Awaited<ReturnType<typeof mountPreview>> | undefined;
@@ -51,6 +52,8 @@ function show(screen: Screen) {
   for (const section of document.querySelectorAll("main > section")) {
     (section as HTMLElement).hidden = section.id !== screen;
   }
+  if (screen === "simulation") simulation.append(downloadVideo);
+  if (screen === "result") card.append(downloadVideo);
   back.hidden = screen !== "result" && screen !== "simulation" && screen !== "handoff";
   const backLabel = screen === "handoff" ? `Back to ${handoffBack}` : "Back";
   back.title = backLabel;
@@ -146,11 +149,14 @@ savedGuide.addEventListener("click", () => {
   if (latestDownload) showHandoff(latestDownload, "start");
 });
 
+function setDownloadBusy(busy: boolean) {
+  for (const button of [download, downloadVideo, back, test, play]) button.disabled = busy;
+  stage.inert = busy;
+}
+
 download.addEventListener("click", async () => {
   if (play.getAttribute("aria-label") === "Pause") player?.toggle();
-  download.disabled = true;
-  back.disabled = true;
-  test.disabled = true;
+  setDownloadBusy(true);
   error.textContent = "";
   try {
     const saved = await invoke<SavedDownload | null>("download", { id: model.id });
@@ -161,8 +167,29 @@ download.addEventListener("click", async () => {
   } catch (reason) {
     showError(reason);
   } finally {
-    download.disabled = back.disabled = test.disabled = false;
+    setDownloadBusy(false);
     if (document.body.dataset.screen === "result") download.focus();
+  }
+});
+
+downloadVideo.addEventListener("click", async () => {
+  if (!player || downloadVideo.disabled || back.disabled) return;
+  setDownloadBusy(true);
+  error.textContent = "";
+  downloadVideo.setAttribute("aria-busy", "true");
+  videoProgress.textContent = "0%";
+  try {
+    const buffer = await player.exportVideo((percent) => {
+      videoProgress.textContent = `${Math.round(percent)}%`;
+    });
+    await invoke<string | null>("download_video", new Uint8Array(buffer));
+  } catch (reason) {
+    showError(reason);
+  } finally {
+    videoProgress.textContent = "";
+    downloadVideo.removeAttribute("aria-busy");
+    setDownloadBusy(false);
+    downloadVideo.focus({ preventScroll: true });
   }
 });
 
@@ -190,11 +217,6 @@ test.addEventListener("click", async () => {
   if (!trace || back.disabled) return;
   back.disabled = true;
   try {
-    const successLabel = { hold: "Cube held", place: "Cube placed", direct: "Task complete" };
-    outcome.hidden = trace.success === null;
-    if (!outcome.hidden) {
-      outcome.textContent = trace.success ? successLabel[model.skill] : "Task incomplete";
-    }
     show("simulation");
     const { mountViewer } = await import("./viewer");
     disposeViewer = await mountViewer(stage, trace);

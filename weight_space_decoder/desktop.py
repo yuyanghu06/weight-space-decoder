@@ -1,22 +1,25 @@
 """Offline jobs for the desktop window. Each job runs in its own Python environment."""
 
 import argparse
+import json
+import os
+import sys
 from contextlib import redirect_stdout
 from functools import partial
 from importlib.util import find_spec
-import json
-import os
 from pathlib import Path
-import sys
 from tempfile import mkdtemp
 
 import numpy as np
 
+from .general_policy import KIND as GENERAL
 from .so101 import JOINTS, LIMITS, START, SO101Sim
+from .sorting_policy import KIND as SORTING
 from .synthetic_scene import FPS, FRAMES
 
 MOVEMENT = "movement-v1"
 GENERATED = "generated-movement-v2"
+RESEARCH = "generated-movement-103m"
 PROFILE = Path("examples/simulation-profile.json")
 DESKTOP_ROOT = Path(".runs/desktop")
 DESKTOP_FRAMES = 3 * FRAMES
@@ -26,7 +29,64 @@ DESKTOP_FRAMES = 3 * FRAMES
 SCORE_SIMILARITY = 0.92
 
 
-def generate(directory):
+def _generate_beta(prompt, adapter):
+    from . import general_generator, general_policy, sorting_generator, sorting_policy
+    from .desktop_research_scenes import select_scene
+    from .expanded_generator import load_generator
+    from .hybrid_text import embed_prompts
+    from .paraphrase_generator import BASE
+
+    writer = general_generator.load()
+    kind, weights = general_generator.generate(load_generator(BASE), embed_prompts([prompt]), writer)
+    overhead = kind == SORTING
+    (sorting_policy if overhead else general_policy).save(adapter, weights)
+    metadata = {
+        "model_kind": kind, "checkpoint": str(BASE), "planned_steps": None,
+        "writer_checkpoint": str(sorting_generator.BEST if overhead else general_generator.BEST),
+    }
+    return metadata, select_scene(prompt, overhead=overhead)
+
+
+def _generate_103m(prompt, adapter):
+    from . import sorting_generator, sorting_policy
+    from .desktop_research_scenes import select_scene
+    from .hybrid_text import embed_prompts
+    from .paraphrase_generator import BASE, ROOT, load_generator
+    from .skill_train import save_movements
+
+    language = ROOT / "words.pt"
+    model = load_generator(language)
+    if sorting_generator.BEST.is_file():
+        writer = sorting_generator.load()
+        text = embed_prompts([prompt])
+        if sorting_generator.continuation(text, writer).item() > 0:
+            weights = sorting_generator.generate(model.movement, text, writer)
+            sorting_policy.save(adapter, weights)
+            metadata = {
+                "model_kind": SORTING,
+                "checkpoint": str(BASE),
+                "writer_checkpoint": str(sorting_generator.BEST),
+                "planned_steps": None,
+            }
+            return metadata, select_scene(prompt, overhead=True)
+
+    ((weights, rewritten),) = model.generate_texts([prompt], include_descriptions=True)
+    save_movements(adapter, weights)
+    metadata = {
+        "model_kind": RESEARCH,
+        "checkpoint": str(BASE),
+        "language_checkpoint": str(language),
+        "rewritten_description": rewritten,
+        "planned_steps": FRAMES * len(weights),
+    }
+    # Match the user's original request only after the generator has written the file.
+    scene = select_scene(prompt)
+    if scene["task"].get("behavior") == "sort_boxes":
+        scene = select_scene(prompt, overhead=False)
+    return metadata, scene
+
+
+def _generate_release(prompt, adapter):
     import torch
 
     from .desktop_environments import find_scene, movement_scene
@@ -34,9 +94,7 @@ def generate(directory):
     from .movement_generator import CHECKPOINT, load_generator
     from .movement_text import embed_prompts
 
-    prompt = (directory / "prompt.txt").read_text().strip()
     text = embed_prompts([prompt])
-    adapter = directory / "adapter.safetensors"
     model = load_generator(CHECKPOINT)
     if model.feedback is None:
         raise ValueError("The desktop movement generator requires feedback weights")
@@ -44,18 +102,29 @@ def generate(directory):
         save_policy(model(text)[0], adapter)
 
     # Only the simulator needs a layout. The policy is complete before retrieval.
-    scene = movement_scene(find_scene(text))
+    metadata = {"model_kind": GENERATED, "checkpoint": str(CHECKPOINT), "planned_steps": FRAMES}
+    return metadata, movement_scene(find_scene(text))
+
+
+def generate(directory):
+    prompt = (directory / "prompt.txt").read_text().strip()
+    adapter = directory / "adapter.safetensors"
+    writer = {"beta": _generate_beta, "103m": _generate_103m}.get(os.environ.get("WSD_GENERATOR"), _generate_release)
+    metadata, scene = writer(prompt, adapter)
     task = scene["task"]
+    if task.get("behavior") == "sort_boxes":
+        from .sorting_layouts import layout
+
+        task = {**task, **layout("demo", int(directory.name), demo=scene.get("demo"))}
+        scene = dict(scene, id=task["id"])
     similarity = scene["similarity"]
     return {
         "id": directory.name,
-        "model_kind": GENERATED,
+        **metadata,
         "skill": scene["skill"],
-        "planned_steps": FRAMES,
-        "simulation_steps": DESKTOP_FRAMES,
+        "simulation_steps": None if metadata["model_kind"] == SORTING else DESKTOP_FRAMES,
         "bytes": adapter.stat().st_size,
         "description": prompt,
-        "checkpoint": str(CHECKPOINT),
         "scene_id": scene["id"],
         "similarity": similarity,
         "scene_description": scene["description"],
@@ -64,6 +133,20 @@ def generate(directory):
         "task": task,
         "simulationError": None,
     }
+
+
+_SKILL_LABELS = {
+    "ball": ("ball", "square"),
+    "sort_three": ("three cubes", "matching pads"),
+    "sort_boxes": ("color sorting", "boxes"),
+    "stack": ("block", "support"),
+    "sort": ("two cubes", "matching pads"),
+    "push": ("tile", "square"),
+    "pull": ("puck", "mark"),
+    "rotate": ("dial", "gold mark"),
+    "drawer": ("drawer", "open"),
+    "tool": ("plunger", "button"),
+}
 
 
 def scene_parts(sim, skill):
@@ -79,9 +162,24 @@ def scene_parts(sim, skill):
     )
     parts = []
     model = sim.model
+    if "behavior" in task:
+        item, destination = _SKILL_LABELS[task["behavior"]]
+        labels = {
+            "table": task.get("table", "plain"),
+            "object": task.get("object", item),
+            "destination": destination,
+        }
+    else:
+        labels = {key: task[key] for key in ("table", "object", "destination")}
     for i in range(model.ngeom):
-        body = model.body(model.geom_bodyid[i]).name
-        if body not in ("block", "slot") or (body == "slot" and skill == "hold"):
+        body_id = model.geom_bodyid[i]
+        body = model.body(body_id).name
+        if "behavior" in task:
+            # The viewer supplies the arm and tabletop. Keep the fixed pull mark
+            # as well as every moving part, including nested joints like the dial.
+            if model.body_rootid[body_id] == model.body("base").id or model.geom(i).name == "table":
+                continue
+        elif body not in ("block", "slot") or (body == "slot" and skill == "hold"):
             continue
         kind = sim.mj.mjtGeom(model.geom_type[i]).name.removeprefix("mjGEOM_").lower()
         parts.append(
@@ -94,9 +192,7 @@ def scene_parts(sim, skill):
                 "rgba": model.geom_rgba[i].tolist(),
             }
         )
-    return {key: task[key] for key in ("table", "object", "destination")} | {
-        "parts": parts
-    }
+    return dict(labels, parts=parts)
 
 
 def measured_trace(record, skill):
@@ -121,7 +217,12 @@ def measured_trace(record, skill):
         for action in record["targets_rad"]:
             sim.step(action)
             frames.append(frame())
-        metrics = sim.metrics()
+        if record.get("model_kind") == GENERAL:
+            from .general_policy import measure
+
+            metrics = measure(sim, ordered=record["ordered"])
+        else:
+            metrics = sim.metrics()
         if metrics != record["metrics"]:
             raise RuntimeError("The replay did not match the measured simulation.")
         success = None
@@ -133,70 +234,120 @@ def measured_trace(record, skill):
             )
         elif skill == "place" or record["task"]["scored"]:
             success = metrics["success"]
+        objects = metrics.get("objects", [metrics])
         return {
             "fps": sim.fps,
             "frames": frames,
             "scene": scene_parts(sim, skill),
             "success": success if record.get("scored", True) else None,
-            "liftCm": 100 * metrics["peak_lift_m"],
-            "holdSeconds": metrics["hold_seconds"],
-            "settledSeconds": metrics.get(
-                "settled_seconds", metrics.get("settled_in_slot_s")
-            ),
+            "liftCm": 100 * max(obj.get("peak_lift_m", 0.) for obj in objects),
+            "holdSeconds": metrics.get("hold_seconds", 0.),
+            "settledSeconds": min(obj.get("settled_seconds", obj.get("settled_in_slot_s", 0.))
+                                  for obj in objects),
             "clipped": record["clipped_joint_values"],
         }
 
 
-def _movement_record(generated, adapter):
-    """Run the saved weights, including their own wrist correction after lifting."""
+def _controllers(generated, adapter):
+    """Use the format recorded at download time, independently of the active generator."""
     from . import generated_movement
-    from .desktop_environments import simulation
-    from .grasp_aim import OBSERVE
 
-    if generated["model_kind"] == GENERATED:
-        weights = generated_movement.load_policy(adapter)
-        if weights.numel() != generated_movement.flat_size(True):
-            raise ValueError("Expected a generated movement with wrist correction.")
-        plan = partial(generated_movement.plan, weights)
-        adjust = partial(generated_movement.adjust, weights)
-    else:
+    if generated["model_kind"] == MOVEMENT:
         # Only previously saved v0.2.0 runs have a direction-specific controller.
         from .movement import load_movement
 
         controller = load_movement(adapter)
         if controller.direction != generated["direction"] or controller.late != generated["late"]:
             raise ValueError("Movement weights do not match the selected task.")
-        plan = controller.plan
-        adjust = controller.adjust if controller.late else None
+        return [(controller.plan, controller.adjust if controller.late else None)]
 
+    if generated["model_kind"] == RESEARCH:
+        from .skill_train import load_movements
+
+        rows = load_movements(adapter)
+        if generated["planned_steps"] != len(rows) * FRAMES:
+            raise ValueError("Saved movement count differs from the original run.")
+    else:
+        rows = generated_movement.load_policy(adapter)[None]
+    if rows.shape[1] != generated_movement.flat_size(True):
+        raise ValueError("Expected a generated movement with wrist correction.")
+    return [(partial(generated_movement.plan, row), partial(generated_movement.adjust, row))
+            for row in rows]
+
+
+def _movement_record(generated, adapter):
+    """Read the wrist and arm again for each movement without resetting the scene."""
+    from .desktop_environments import simulation
+    from .grasp_aim import OBSERVE
+
+    controllers = _controllers(generated, adapter)
     seed = 9_000_000 + int(generated["id"]) % 2**32
     task = generated["task"]
     low, high = np.array(LIMITS).T
     with simulation(task, seed) as sim:
-        initial = sim.state
-        raw = plan(initial, sim.wrist_image())
-        path = np.clip(raw, low, high)
-        clipped = path != raw
         record = {
             "model_kind": generated["model_kind"], "seed": seed, "task": task, "command": task["command"],
-            "joint_names": JOINTS, "fps": FPS, "initial_rad": initial.tolist(),
-            "wrist_frames": [0], "planned_steps": FRAMES,
-            "targets_rad": [], "states_rad": [], "object_xyz": [],
+            "joint_names": JOINTS, "fps": FPS, "initial_rad": sim.state.tolist(),
+            "wrist_frames": [], "planned_steps": FRAMES * len(controllers),
+            "targets_rad": [], "states_rad": [], "clipped_joint_values": 0,
         }
-        for frame in range(DESKTOP_FRAMES):
-            if adjust is not None and frame == OBSERVE:
-                raw = adjust(path, sim.state, sim.wrist_image())
-                path = np.clip(raw, low, high)
-                clipped[frame:] |= path[frame:] != raw[frame:]
-                record["wrist_frames"].append(frame)
-            # Keep the final target while MuJoCo continues checking for slips and settling.
-            action = path[min(frame, FRAMES - 1)]
+        if "behavior" not in task:
+            record["object_xyz"] = []
+
+        def step(action):
             record["targets_rad"].append(action.tolist())
             record["states_rad"].append(sim.state.tolist())
-            record["object_xyz"].append(sim.object_xyz.tolist())
+            if "object_xyz" in record:
+                record["object_xyz"].append(sim.object_xyz.tolist())
             sim.step(action)
-        record["clipped_joint_values"] = int(np.count_nonzero(clipped))
+
+        for index, (plan, adjust) in enumerate(controllers):
+            record["wrist_frames"].append(index * FRAMES)
+            raw = plan(sim.state, sim.wrist_image())
+            path = np.clip(raw, low, high)
+            clipped = path != raw
+            for frame in range(FRAMES):
+                if adjust is not None and frame == OBSERVE:
+                    raw = adjust(path, sim.state, sim.wrist_image())
+                    path = np.clip(raw, low, high)
+                    clipped[frame:] |= path[frame:] != raw[frame:]
+                    record["wrist_frames"].append(index * FRAMES + frame)
+                step(path[frame])
+            record["clipped_joint_values"] += int(np.count_nonzero(clipped))
+        # Hold only after the last generated movement, keeping the 15-second preview.
+        for _ in range(record["planned_steps"], DESKTOP_FRAMES):
+            step(path[-1])
         record["metrics"] = sim.metrics()
+    return record
+
+
+def _tracking_record(generated, adapter):
+    from . import general_policy, sorting_policy
+    from .desktop_environments import simulation
+
+    overhead = generated["model_kind"] == SORTING
+    policy = sorting_policy if overhead else general_policy
+    weights = policy.load(adapter)
+    task = generated["task"]
+    seed = task["seed"] if overhead else 9_000_000 + int(generated["id"]) % 2**32
+    with simulation(task, seed) as sim:
+        record = {
+            "model_kind": generated["model_kind"],
+            "seed": seed,
+            "task": task,
+            "command": task["command"],
+            "joint_names": JOINTS,
+            "fps": sim.fps,
+            "initial_rad": sim.state.tolist(),
+        }
+        record["metrics"] = policy.rollout(sim, weights, record)
+        # Broad pad requests allow any pickup order. Explicit sequences must
+        # also satisfy the selected scene's order to receive a passing score.
+        if not overhead and task.get("behavior") in ("sort", "sort_three"):
+            request = generated.get("description", "").lower()
+            if any(cue in request for cue in ("first", "starting with", "in that order", "then ")):
+                record["ordered"] = True
+                record["metrics"] = general_policy.measure(sim, ordered=True)
     return record
 
 
@@ -230,7 +381,9 @@ def _legacy_record(generated, adapter):
 def simulate(directory):
     generated = json.loads((directory / "generate.json").read_text())
     adapter = directory / "adapter.safetensors"
-    if generated.get("model_kind") in (GENERATED, MOVEMENT):
+    if generated.get("model_kind") in (SORTING, GENERAL):
+        record = _tracking_record(generated, adapter)
+    elif generated.get("model_kind") in (RESEARCH, GENERATED, MOVEMENT):
         record = _movement_record(generated, adapter)
     elif "model_kind" not in generated:
         record = _legacy_record(generated, adapter)

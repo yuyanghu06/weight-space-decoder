@@ -400,21 +400,26 @@ p { margin: 0; }
 }
 #test:focus-visible { box-shadow: inset 0 0 20px #b2a7ff9c; }
 
-#play {
+#play, #download-video {
   position: absolute;
-  bottom: 17px;
   right: 17px;
   width: 48px;
   height: 48px;
   padding: 0;
   transition: transform .22s ease, box-shadow .22s ease;
 }
+#play { bottom: 17px; }
+#download-video { top: 17px; }
+#simulation #download-video { top: 58px; right: 24px; width: 40px; height: 40px; }
+#download-video[aria-busy] { cursor: progress; opacity: 1; }
+#download-video[aria-busy] svg, #video-progress:empty { display: none; }
+#video-progress { font-size: 12px; font-variant-numeric: tabular-nums; }
 #play svg { width: 21px; height: 21px; fill: currentColor; stroke: none; }
 #play path { display: none; }
 #play[aria-label="Play"] .play,
 #play[aria-label="Pause"] .pause,
 #play[aria-label="Replay"] .replay { display: block; }
-#play:hover {
+#play:hover:enabled, #download-video:hover:enabled {
   transform: scale(1.06);
   box-shadow: inset 0 0 8px #fff9, 0 0 12px #fff, 0 0 30px #c0b6ff90;
 }
@@ -426,6 +431,7 @@ p { margin: 0; }
 .export { position: relative; }
 #error { color: #58594e; font-size: 14px; text-align: center; overflow-wrap: anywhere; }
 #error { position: fixed; bottom: 28px; left: 12%; right: 12%; color: #873c25; max-height: 20vh; overflow: auto; user-select: text; }
+body[data-screen="simulation"] #error { bottom: calc(clamp(20px, 4.25vh, 40px) + 60px); }
 body[data-screen="start"] #error:not(:empty) {
   margin-inline: auto;
   width: fit-content;
@@ -434,9 +440,7 @@ body[data-screen="start"] #error:not(:empty) {
   border-radius: 18px;
   background: #fffefaed;
 }
-#back, #outcome { position: absolute; top: 58px; height: 40px; font-size: 14px; background-color: #ffffffe0; }
-#back { left: 24px; width: 40px; padding: 0; }
-#outcome { right: 24px; display: flex; align-items: center; border-radius: 22px; padding: 0 18px; }
+#back { position: absolute; top: 58px; left: 24px; width: 40px; height: 40px; padding: 0; background-color: #ffffffe0; }
 #stage { position: absolute; inset: 0; background: #eeede7; }
 
 @media (max-width: 640px) {
@@ -448,5 +452,5 @@ body[data-screen="start"] #error:not(:empty) {
 @media (prefers-reduced-motion: reduce) {
   main > section, #start, #loading, #progress, #progress span, form:hover::after,
   .on .neuron, .on .neuron::before, .on .pulse, .on .glint { animation: none; }
-  button, #play, #landscape, #field, form.liquid, #progress span, #progress span[aria-hidden] { transition: none; }
+  button, #play, #download-video, #landscape, #field, form.liquid, #progress span, #progress span[aria-hidden] { transition: none; }
 }

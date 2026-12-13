@@ -1,18 +1,14 @@
 # Show the simulated arm
 
-[Install v0.3.0 Alpha on an Apple Silicon Mac](README.md#install-the-v030-alpha) · [Generator on Hugging Face](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/generated-movement-v2) · [Training and tests](docs/movement-generation.md)
+[Install the beta](README.md#install-the-beta) · [Model files](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/v0.4.0-beta.1) · [Checks and limits](docs/general-beta.md)
 
 ## Run the current demo
 
-1. Open Weight Space Decoder. On first launch, press any key after the final question.
-2. Enter **hold the red cube** and press Return. Press Play to watch the simulated arm. Click the picture to fill the window. Escape returns to the preview.
-3. Go back and enter **lift the red cube**. Both prompts use the same layout. The generator writes different weights for the pickup, follow-through and wrist correction.
-4. Try **Put the red cube in the right tray**. Watch whether the cube lands in the tray and stays there. The recording shows the actual attempt, including any miss.
-5. Choose **Download** and select a new `.safetensors` filename. The next screen shows the path and [instructions for rerunning the saved model](app/info.md#save-and-test-the-weights).
-
-In v0.3.0 the prompt alone determines all 25,576 movement values. The app then selects a scene for the simulation. The model uses the initial wrist image and joint angles to plan five seconds of movement. It takes a second look after command 88. The simulator keeps the last target for ten more seconds so you can see if the object slips.
-
-The [simulation tests](docs/movement-generation.md#results-on-december-13-2026) recorded 139/144 completions on familiar tasks, 106/120 on diagnostic tasks and 23/30 on held-out test tasks. That last result covers only six tasks with five starts each. The tests supplied the correct scene directly. A live request can select the wrong scene.
+1. Enter “sort three cubes onto matching pads” and press Return. The generator saves movement weights from the prompt. The app then picks a scene and runs the simulation.
+2. Press play to watch it inline. Click anywhere else in the preview to expand the view. Drag to rotate and scroll to zoom.
+3. Click the glass download arrow for an MP4 of the entire recording from that angle. Use Download Weights for a standalone policy and instructions to replay it.
+4. Try “push the ball to the target”. Watch whether the ball rolls onto the square and stays there.
+5. Try “sort multiple items into boxes by color” twice. This uses an overhead camera and different tables. The other tasks receive tracked geometry from the simulator.
 
 ## Archived v0.2.0 video
 

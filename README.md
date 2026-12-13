@@ -2,30 +2,30 @@
 
 Describe a tabletop skill and the app writes a complete movement model for a simulated SO-101 arm. Watch the arm try the task, then save the exact weights that drove the preview. Everything runs locally after setup. The app never connects to a physical robot.
 
-[v0.3.0 Alpha release](https://github.com/yuyanghu06/weight-space-decoder/releases/tag/v0.3.0) · [Generator on Hugging Face](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/generated-movement-v2) · [Demo guide](DEMO.md) · [Training and tests](docs/movement-generation.md)
+[Download v0.4.0 Beta 1](https://github.com/yuyanghu06/weight-space-decoder/releases/tag/v0.4.0-beta.1) · [Hugging Face weights](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/v0.4.0-beta.1) · [Demo](DEMO.md) · [Training and results](docs/general-beta.md)
 
-## Install the v0.3.0 Alpha
+## Install the beta
 
-Use an Apple Silicon Mac with the Xcode command line tools, uv, Rust 1.92 or newer and a current Node.js LTS with npm. Run these commands in Terminal.
+Use an Apple Silicon Mac with Xcode command line tools, uv, Rust 1.92 or newer and a current Node.js LTS with npm. Run these commands in Terminal.
 
 ```sh
-git clone --branch v0.3.0 --depth 1 https://github.com/yuyanghu06/weight-space-decoder.git
+git clone --branch v0.4.0-beta.1 --depth 1 https://github.com/yuyanghu06/weight-space-decoder.git
 cd weight-space-decoder
 ./install.sh
 open "app/src-tauri/target/release/bundle/macos/Weight Space Decoder.app"
 ```
 
-The first install needs internet access. The installer downloads the generator from Hugging Face, verifies the file and saves it at `.runs/weightgen/generator.pt`. It also prepares the EmbeddingGemma 2 text model, arm meshes and [scene descriptions](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder), then builds the app locally. Keep the project folder in place. The app reads its weights and Python environments there.
+The installer downloads verified generator checkpoints, MiniLM, scene descriptions and SO-101 arm meshes. Keep the checkout in place. The app uses its local Python environments and data after setup.
 
 ## Try a skill
 
-Enter **“hold the red cube”** and press Return. Play the 15-second recording in the preview or click the picture to expand it. Go back and try **“lift the red cube”**. These prompts match the same scene and produce different weights for the pickup, follow-through and wrist correction.
+Enter **“push the ball to the target”** or **“sort three cubes onto matching pads”**. Play the preview or expand it and drag to change the camera. The glass arrow at the top right exports the full replay as an MP4 from the current angle. **Download Weights** saves the generated model and opens the [offline replay guide](app/info.md).
 
-The generator writes all 25,576 values from your words alone. Only then does the app pick the closest of 273 simulation layouts. The arm uses a wrist image and six joint angles to plan its movement. After 88 commands it takes another look to adjust the turn.
+The generator writes a policy from text before choosing the scene. Fifteen task groups use live object and target geometry supplied by the simulator plus six joint angles. The separate color-box output uses overhead RGB images. Try **“sort multiple items into boxes by color”** for a fresh table. These experiments do not establish performance on physical robots, arbitrary objects or unseen skills. The desktop can choose the wrong layout for new wording.
 
-**Download** saves the complete model in a `.safetensors` file and opens a [guide to replaying it](app/info.md). The saved weights run without the generator, text encoder or SmolVLA.
+[Read the beta results](docs/general-beta.md) for the comparisons across shared starts and held-out descriptions.
 
-## What passed in simulation
+## Earlier v0.3.0 Alpha results
 
 | Tasks | Starting positions per task | Completed |
 | --- | ---: | ---: |

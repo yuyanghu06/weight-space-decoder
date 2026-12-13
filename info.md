@@ -1,5 +1,7 @@
 # Project layout
 
+- [Beta generation and testing](docs/general-beta.md) covers the current app. [Mac playback](app/info.md) explains both download controls.
+
 - [Full movement generation](docs/movement-generation.md) explains the local 144-specialist training run and command for writing standalone policies from a description.
 
 - `weight_space_decoder/` contains the Python implementation and command line entry points.

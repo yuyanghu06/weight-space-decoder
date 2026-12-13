@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the source alpha in place. The app runs Python from this checkout.
+# Build the source beta in place. The app runs Python from this checkout.
 set -euo pipefail
 unset CDPATH
 cd "$(dirname "$0")"
@@ -52,12 +52,12 @@ policy_python=.runs/policy-env/bin/python
 printf 'Fetching missing files for the pinned SO-101 arm…\n'
 "$policy_python" -m weight_space_decoder.so101 fetch
 
-printf 'Preparing the movement generator, text encoder and simulation scenes…\n'
+printf 'Preparing the beta generators, MiniLM and simulation scenes…\n'
 HF_HUB_OFFLINE=0 .venv/bin/python -m weight_space_decoder.install_models
+# Playback reads the generated file and never loads the text-to-weights models.
 HF_HUB_OFFLINE=1 "$policy_python" - <<'PY'
-from weight_space_decoder.install_models import validate_generator
-
-validate_generator()
+import mujoco
+from weight_space_decoder import desktop, general_policy, skill_train, sorting_policy
 PY
 
 printf 'Building the Mac app…\n'

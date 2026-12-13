@@ -64,12 +64,18 @@
               <path class="replay" d="M4 9a8.4 8.4 0 1 1 .5 7M4 3.5V9h5.5" fill="none" stroke="currentColor" stroke-width="2.3"/>
             </svg>
           </button>
+          <button id="download-video" type="button" class="glass" aria-label="Download MP4" title="Download MP4">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
+            </svg>
+            <span id="video-progress" role="status"></span>
+          </button>
         </div>
         <p id="preview-error" role="alert"></p>
         <div class="export">
           <button class="dark" id="download">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
-            Download
+            Download Weights
           </button>
         </div>
       </section>
@@ -99,7 +105,6 @@
 
       <section id="simulation" aria-label="Simulation replay" hidden>
         <div id="stage"></div>
-        <div class="glass" id="outcome" role="status"></div>
       </section>
       <button id="back" class="glass" aria-label="Back" title="Back" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>

@@ -1,5 +1,23 @@
 # Python source
 
+The [beta](../docs/general-beta.md) uses general_generator for text input, general_policy for generated weights and repeated movement, general_observation for live simulator geometry, and general_motor for motion features. general_data and general_layouts build demonstration and validation scenes. general_climb checks earlier skills after each group. general_refine trains on noisy internal codes. general_evaluate replays saved files on fresh layouts.
+
+[Reusable visual sorting](../docs/general-sorting.md) uses `sorting_generator` to write a complete policy, `sorting_policy` to choose successive pickups from RGB and joint readings, and `sorting_climb` to compare proposed generator updates using MuJoCo. The desktop uses `skill_ball` for rolling spheres and `probe_three` for three cubes on pads. Existing seven-behavior training seeds stay unchanged.
+
+[The 103M development app](../app/info.md#try-the-103m-development-model) uses `desktop.generate` with `WSD_GENERATOR=103m` to call `paraphrase_generator`. It saves the policy before looking up the raw request in `desktop_research_scenes`. Rebuild `.runs/desktop-scenes/research-v2.pt` from the project root with `HF_HUB_OFFLINE=1 .venv/bin/python -m weight_space_decoder.desktop_research_scenes`. The first lookup also builds it when missing. This needs the existing scene catalog, `.runs/weightgen/text/augmented.pt`, `.runs/language263/train.pt` and the cached MiniLM encoder. Later lookups read only the index and encoder. The simulator uses the recorded task to reconstruct the scene and runs every movement from the saved policy.
+
+[Simulation tests](../docs/generated-movement-tests.md) use `probe_eval` to export weights from each request, verify the files and run the arm. `probe_original` reconstructs the earlier benchmark. `probe_sort`, `probe_stack`, `probe_pull` and `probe_rotate` pair familiar and new tasks. `probe_three` tests three successive pickups in one scene.
+
+[Training on varied descriptions](../docs/description-training.md) uses `language_data` and four task-specific description modules to build separate prompt sets. `paraphrase_generator` trains the language model, combines word scores and exports weights. `paraphrase_eval` runs both generators on matched starts and records the rewritten request.
+
+[Targeted retraining](../docs/targeted-retraining.md) uses `retry_original`, `retry_demos` and `retry_prompts` for the per-task split. `retry_generator` fits the shared update. `retry_validation` checks tuning examples. `retry_eval` compares the frozen generators on fresh starts and tests alternate wording. Export through `expanded_generator`.
+
+The [expanded generator](../docs/expanded-generator.md) uses `expanded_skills`, `expanded_tune`, `expanded_prompts` and `expanded_align` to prepare data for `expanded_inputs`. Run `expanded_train` and `expanded_reward` in order. Use `expanded_eval` for the paired benchmark, `expanded_trials` for physical success and rewards, and `expanded_generator` to export a one- or two-part policy.
+
+[Seven new behaviors](../docs/skill-training.md) use `skill_scene` and seven task modules. `skill_collect` records successful demonstrations, `skill_train` fits one policy per setup, `skill_eval` runs new starts and `skill_audit` checks every result. `skill_control` replays a fixed demonstration on the same starts to measure how much training helps.
+
+[The 100M experiment](../docs/hybrid-training.md) uses hybrid_text and hybrid_inputs for training data. hybrid_plan and hybrid_decoder implement diffusion and sequential writing. hybrid_generator exports a standalone policy. hybrid_train learns from weights and commands, hybrid_reward learns from simulation, and hybrid_evaluate checks separate layouts.
+
 ## Generate complete movement weights
 
 [Training and results](../docs/movement-generation.md) covers the generator used by the v0.3.0 app. For inference, movement_generator.py turns the text into a complete policy. generated_movement.py reads that file and predicts both parts of the movement and the second wrist correction.

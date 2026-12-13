@@ -4,7 +4,11 @@ December 13, 2026
 
 ## Current demo
 
-[Install v0.3.0 Alpha](README.md#install-the-v030-alpha) and follow the [live walkthrough](DEMO.md#run-the-current-demo). The installer verifies the [generator checkpoint](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/generated-movement-v2) at `.runs/weightgen/generator.pt`.
+[Install the beta](README.md#install-the-beta). Follow the [walkthrough](DEMO.md#run-the-current-demo) and check the [measured results](docs/general-beta.md). Only box sorting uses the overhead camera. Other policies read tracked positions and dimensions directly in MuJoCo.
+
+## Archived v0.3.0 demo
+
+[Install v0.3.0 Alpha](https://github.com/yuyanghu06/weight-space-decoder/tree/v0.3.0) and follow the [live walkthrough](DEMO.md#run-the-current-demo). The installer verifies the [generator checkpoint](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/generated-movement-v2) at `.runs/weightgen/generator.pt`.
 
 The prompt supplies all the information the generator uses to write 25,576 values in 21 tensors. The app saves those weights before choosing the simulator layout. The generated model uses wrist images at steps 0 and 88 and six joint angles to control the arm. The 150 planned commands are followed by 300 steps at the last target. The [Mac guide](app/info.md) explains how to reopen a saved model and replay the original run.
 

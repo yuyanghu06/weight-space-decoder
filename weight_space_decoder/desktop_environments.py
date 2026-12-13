@@ -1,7 +1,7 @@
 """Prepare training layouts once. Each desktop run still computes fresh physics."""
 
-from collections import Counter
 import json
+from collections import Counter
 from pathlib import Path
 
 from .so101 import _scene
@@ -12,9 +12,9 @@ ROOT = Path(".runs/desktop-scenes")
 
 def build(root=ROOT):
     from .desktop_catalog import build_catalog
-    from .desktop_props import decorate
     from .desktop_expanded import describe_expanded
     from .desktop_original import describe_original
+    from .desktop_props import decorate
 
     root.mkdir(parents=True, exist_ok=True)
     catalog = build_catalog()
@@ -41,6 +41,7 @@ def build(root=ROOT):
 def index_scenes(catalog, root=ROOT):
     """Embed each scene and its shorter descriptions once, before app startup."""
     import torch
+
     from .desktop_catalog import description_candidates
     from .study import embed
     from .text import TextConfig
@@ -89,15 +90,31 @@ def movement_scene(scene):
         # The original XML uses different body names and scoring. Express the
         # same red cube and optional tray in the current simulator's format.
         hold = scene["skill"] == "hold"
-        task = dict(id=scene["id"], task_id=scene["id"], table="checker",
-                    object="cube", color="red", start_pan=0., scored=True,
-                    destination="hold" if hold else "tray", destination_color="red",
-                    pan=0. if hold else .72,
-                    command=scene.get("commands", ("Pick up the red cube.",))[0])
+        task = {"id": scene["id"], "task_id": scene["id"], "table": "checker",
+                    "object": "cube", "color": "red", "start_pan": 0., "scored": True,
+                    "destination": "hold" if hold else "tray", "destination_color": "red",
+                    "pan": 0. if hold else .72,
+                    "command": scene.get("commands", ("Pick up the red cube.",))[0]}
     return dict(scene, task=task, skill="direct")
 
 
 def simulation(task, seed, root=ROOT):
+    if task.get("behavior") == "ball":
+        from .skill_ball import Scene
+
+        return Scene(task, seed)
+    if task.get("behavior") == "sort_three":
+        from .probe_three import Scene
+
+        return Scene(task, seed)
+    if task.get("behavior") == "sort_boxes":
+        from .sorting_physics import Scene
+
+        return Scene(task)
+    if "behavior" in task:
+        from .skill_scene import family
+
+        return family(task["behavior"]).Scene(task, seed)
     if "scene_id" not in task:
         return SyntheticScene(task, seed)
     xml = (root / f"{task['scene_id']}.xml").read_text()

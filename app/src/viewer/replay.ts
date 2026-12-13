@@ -16,8 +16,15 @@ async function createPlayer(trace: Trace, onState?: (action: PlaybackAction) => 
   const { renderer, scene, poseAt, frameBounds, dispose } = await loadScene(trace);
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 3);
   camera.up.set(0, 0, 1);
-  const side = trace.frames[0].slot?.[1] > 0 ? 1 : -1;
-  camera.position.set(-0.36, side * 0.97, 0.69);
+  const { slot, dial, pad_0 } = trace.frames[0];
+  const side = (slot ?? dial)?.[1] > 0 ? 1 : -1;
+  const rollingBall = trace.scene?.object === "ball" && trace.scene.destination === "square";
+  // Look into the open boxes, or past the pushing finger at the rolling ball.
+  if (trace.scene?.object === "color sorting") camera.position.set(1.15, -0.4, 1.55);
+  else if (rollingBall) camera.position.set(0.3, side, 1.05);
+  else if (pad_0) camera.position.set(1.6, -0.97, 1.1);
+  else if (dial) camera.position.set(0.05, side * 0.97, 1);
+  else camera.position.set(-0.36, side * 0.97, 0.69);
   const target = new Vector3(0.125, side * 0.042, 0.114);
   camera.lookAt(target);
   const bounds = frameBounds(camera);
@@ -146,7 +153,6 @@ async function createPlayer(trace: Trace, onState?: (action: PlaybackAction) => 
     if (compact) {
       setPlaying(false);
       bar.remove();
-      orbit.reset();
     } else {
       stage.append(bar);
       updateClock();
@@ -164,7 +170,12 @@ async function createPlayer(trace: Trace, onState?: (action: PlaybackAction) => 
     stage.remove();
     dispose();
   }
-  return { moveTo, toggle: togglePlay, dispose: destroy };
+  async function exportVideo(onProgress: (percent: number) => void) {
+    const view = camera.clone();
+    const { encodeReplay } = await import("./video");
+    return encodeReplay(trace, view, onProgress);
+  }
+  return { moveTo, toggle: togglePlay, exportVideo, dispose: destroy };
 }
 
 const previews = new WeakMap<Trace, {
@@ -178,6 +189,7 @@ export async function preview(container: HTMLElement, trace: Trace, onState: (ac
   previews.set(trace, { player, container });
   return {
     toggle: player.toggle,
+    exportVideo: player.exportVideo,
     dispose() {
       previews.delete(trace);
       player.dispose();
