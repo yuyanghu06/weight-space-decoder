@@ -109,3 +109,7 @@ python -m weight_space_decoder.multilayer_evaluate "$E/tasks.jsonl" \
 Keep the accepted manifest and the files it references unchanged. Preserve the `space` directory beside the generator checkpoints. A checkpoint by itself cannot produce a full adapter. The histories in `supervised.json` and `rl.json` distinguish the last step from the selected step. A plateau here means these checks stopped showing useful improvement. It does not establish that no better policy is possible.
 
 Each reinforcement update has a record under `rl.rollouts` with the training ID, seeds, sampled plans, rewards and simulator traces. The optional `--deadline` is a Unix timestamp for stopping at a validation check. This is recorded separately as a budget stop. It does not switch off rental billing or interrupt the two pretraining phases.
+
+## Follow-up
+
+The [grasp experiments](grasp-training.md) test why the arm misses, whether it can use earlier camera updates and whether learning from recorded movements improves generated weights.

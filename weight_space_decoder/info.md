@@ -44,3 +44,9 @@ install_models.py checks and loads the pinned v3 generator and prepares the scen
 `multilayer_network.py` and `multilayer_pretrain.py` build a new description network, planner and layer decoder. `multilayer_generator.py` fits effective weight changes and exports adapters. `multilayer_reinforce.py` uses simulated trials and `multilayer_reward.py` to update the generator. `multilayer_evaluate.py` compares both stages with the controls on paired starts.
 
 `multilayer_convergence.py` monitors both stages and saves the best weights. `multilayer_validation.py` runs the 18 validation starts without using the six test settings. The weight encoder and plan pretraining in `multilayer_pretrain.py` use their own rolling error checks.
+
+The [grasp study](../docs/grasp-training.md) uses `grasp_compare` to separate compression losses from text prediction errors. `grasp_recovery`, `grasp_diversity` and `grasp_variants` record ordinary and corrective movements. `grasp_fit` and `grasp_scale` train and screen specialists. `grasp_blend` checks how often a wrist update should replace a plan.
+
+`grasp_generator` combines weight matching with predicted movement error. `grasp_behavior` aligns measured joints and camera views. `grasp_decode` and `grasp_inject` let movement error flow through frozen SmolVLA. `grasp_objective` measures grasp quality, and `grasp_probe` tests direct score fitting on a single training task.
+
+Use `grasp_basis` to repeat a reconstruction with 64 or 96 scores on matching starts. In `grasp_generator`, `--tasks-per-update 6` averages six tasks before each optimizer step. The interval between checks still counts individual examples.

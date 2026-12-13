@@ -23,7 +23,7 @@ Research notes below refer to earlier local results in `.runs/`. The installer f
 
 [Project handoff](HANDOFF.md) · [Six continued training runs and movement tests](docs/convergence.md) · [Earlier retraining with 45 additional adapters](docs/expanded-training.md)
 
-[Mac app](app/info.md) · [Synthetic training and the 50-demo baseline](docs/synthetic-training.md)
+[Mac app](app/info.md) · [Synthetic training and the 50-demo baseline](docs/synthetic-training.md) · [Grasp experiments](docs/grasp-training.md)
 
 ## Earlier SO-101 simulation
 

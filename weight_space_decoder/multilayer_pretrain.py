@@ -62,14 +62,21 @@ class RollingLoss:
 class PretrainedGenerator(nn.Module):
     """Use a large conditioner with compact plan diffusion and causal decoding."""
 
-    def __init__(self, conditioner, condition_width, width, count, seed):
+    def __init__(self, conditioner, condition_width, width, count, seed, *, decoder_width=CODE_WIDTH):
         super().__init__()
+        if (
+            type(decoder_width) is not int
+            or decoder_width != CODE_WIDTH and decoder_width < max(PLAN_WIDTH, width)
+        ):
+            raise ValueError("Wider decoder width must cover the plan and all output scores")
         self.seed = seed
         self.conditioner = conditioner
         self.planner = PlanDiffusion(condition_width, PLAN_WIDTH)
-        self.plan_projection = nn.Linear(PLAN_WIDTH, CODE_WIDTH)
-        self.decoder = LayerDecoder(CODE_WIDTH, count)
-        self.score_weight = nn.Parameter(torch.randn(count, CODE_WIDTH, width) / math.sqrt(CODE_WIDTH))
+        self.plan_projection = nn.Linear(PLAN_WIDTH, decoder_width)
+        self.decoder = LayerDecoder(decoder_width, count)
+        self.score_weight = nn.Parameter(
+            torch.randn(count, decoder_width, width) / math.sqrt(decoder_width)
+        )
         self.score_bias = nn.Parameter(torch.zeros(count, width))
         input_layer = next(module for module in conditioner.modules() if isinstance(module, nn.Linear))
         self.register_buffer("center", torch.zeros(1, input_layer.in_features))
@@ -121,7 +128,9 @@ class PretrainedGenerator(nn.Module):
 
         sampled = self.planner.sample(features, fixed_noise(self, len(text), self.seed).to(features), steps=8)
         predicted = self.decode_codes(sampled)
-        code_error = (predicted - codes).square()
+        # Preserve the original encoder's 21 supervised values. The wider
+        # recurrent state learns its additional values through the score loss.
+        code_error = (predicted[..., :CODE_WIDTH] - codes).square()
         # Both v3's separate simulation term and its action-head term apply:
         # all examples here are simulator teachers.
         code_loss = 2 * code_error.mean() + code_error[:, action_index].mean()

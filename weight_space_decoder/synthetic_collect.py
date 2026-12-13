@@ -9,6 +9,13 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from .grasp_recovery import (
+    DENSE_NORMAL_SEED_OFFSET,
+    RECOVERY_SEED_OFFSET,
+    RecoveryScene,
+    run_dense_episode,
+    run_recovery_episode,
+)
 from .synthetic_baseline import PILOT_EPISODES, PRODUCTION_EPISODES
 from .synthetic_scene import SyntheticScene, _run_episode
 
@@ -44,7 +51,7 @@ def _copy_original(source, folder, first_seed):
 
 
 def _extend_task(job):
-    task, folder, destination, original, episodes, first_seed = job
+    task, folder, destination, original, episodes, first_seed, recovery, stride = job
     if original is not None and original.exists():
         saved, attempt = _copy_original(original, folder, first_seed)
     else:
@@ -52,11 +59,17 @@ def _extend_task(job):
         saved, attempt = 0, 0
 
     if saved < episodes:
-        with (folder / "episodes.jsonl").open("ab") as log, SyntheticScene(task, first_seed + attempt) as sim:
+        scene = RecoveryScene if recovery else SyntheticScene
+        with (folder / "episodes.jsonl").open("ab") as log, scene(task, first_seed + attempt) as sim:
             while saved < episodes and attempt < SEEDS_PER_TASK:
                 seed = first_seed + attempt
                 sim.reset_episode(seed)
-                data, metrics = _run_episode(sim, render=True)
+                if recovery:
+                    data, metrics = run_recovery_episode(sim, render=True, stride=stride)
+                elif stride is not None:
+                    data, metrics = run_dense_episode(sim, stride=stride)
+                else:
+                    data, metrics = _run_episode(sim, render=True)
                 filename = None
                 if metrics["success"]:
                     filename = f"{saved:03d}.npz"
@@ -78,14 +91,26 @@ def _extend_task(job):
     print(f"{task['id']}: published {saved} episodes from {attempt} attempts", flush=True)
 
 
-def collect(tasks, output, *, scratch, original=None, episodes=PRODUCTION_EPISODES, workers=7, seed_offset=0):
+def collect(tasks, output, *, scratch, original=None, episodes=PRODUCTION_EPISODES,
+            workers=7, seed_offset=None, recovery=False, recovery_stride=None):
     task_ids = [task["id"] for task in tasks]
     if not task_ids or len(set(task_ids)) != len(task_ids):
         raise ValueError("Expected a nonempty manifest with unique task IDs")
     if any(not name or name in {".", ".."} or Path(name).name != name for name in task_ids):
         raise ValueError("Task IDs must be single directory names")
+    if recovery_stride not in (None, 10):
+        raise ValueError("Dense recovery training uses a 10-action stride")
+    dense_normal = recovery_stride is not None and not recovery
+    minimum = RECOVERY_SEED_OFFSET if recovery else DENSE_NORMAL_SEED_OFFSET if dense_normal else 0
+    if seed_offset is None:
+        seed_offset = minimum
     if seed_offset < 0 or seed_offset + len(tasks) * SEEDS_PER_TASK >= EVALUATION_SEED_START:
         raise ValueError("Collection seeds must stay below 9000000, reserved for evaluation")
+    if recovery or dense_normal:
+        if original is not None or any(task.get("split") != "train" for task in tasks):
+            raise ValueError("Recovery and dense normal recordings need separate training collections")
+        if seed_offset < minimum or seed_offset + len(tasks) * SEEDS_PER_TASK > minimum + 1_000_000:
+            raise ValueError("Collection seeds must stay within the recording mode's reserved range")
     if workers < 1 or not 1 <= episodes <= SEEDS_PER_TASK:
         raise ValueError("Expected positive workers and 1–1000 episodes")
     if original is not None:
@@ -100,7 +125,7 @@ def collect(tasks, output, *, scratch, original=None, episodes=PRODUCTION_EPISOD
     output.mkdir(parents=True, exist_ok=True)
     jobs = [
         (task, scratch / name, output / name, None if original is None else original / name,
-         episodes, seed_offset + 1 + index * SEEDS_PER_TASK)
+         episodes, seed_offset + 1 + index * SEEDS_PER_TASK, recovery, recovery_stride)
         for index, (task, name) in enumerate(zip(tasks, task_ids))
     ]
     if workers == 1:
@@ -119,11 +144,16 @@ def main():
     parser.add_argument("--original", type=Path, help="existing 16-episode collection to preserve")
     parser.add_argument("--episodes", type=int, default=PRODUCTION_EPISODES)
     parser.add_argument("--workers", type=int, default=7)
-    parser.add_argument("--seed-offset", type=int, default=0)
+    parser.add_argument("--seed-offset", type=int)
+    parser.add_argument("--recovery", action="store_true",
+                        help="record an off-axis wrist view and corrected grasp on training tasks")
+    parser.add_argument("--recovery-stride", type=int, choices=(10,),
+                        help="include wrist views every ten actions in normal or recovery recordings")
     args = parser.parse_args()
     tasks = [json.loads(line) for line in args.tasks.read_text().splitlines() if line.strip()]
     collect(tasks, args.output, scratch=args.scratch, original=args.original, episodes=args.episodes,
-            workers=args.workers, seed_offset=args.seed_offset)
+            workers=args.workers, seed_offset=args.seed_offset, recovery=args.recovery,
+            recovery_stride=args.recovery_stride)
 
 
 if __name__ == "__main__":

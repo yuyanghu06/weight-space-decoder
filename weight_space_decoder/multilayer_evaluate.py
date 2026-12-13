@@ -4,26 +4,60 @@ import argparse
 from contextlib import ExitStack
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
+import warnings
 
 from safetensors import safe_open
 import torch
 
 from .adapters import AdapterSchema, validate_adapter_header
 from .multilayer_generator import digest, wrong_order
+from .multilayer_reward import reward
 from .policy import Profile, SO101Policy
 from .smolvla import smolvla_schema
 from .so101 import JOINTS
 from .synthetic_fit import PROFILE_PATH
 from .synthetic_rollout import DRAW_SEEDS, play
-from .synthetic_scene import FPS, FRAMES, WRIST_FRAMES, SyntheticScene
+from .synthetic_scene import FPS, FRAMES, SyntheticScene
 
 STARTS = {"val": 3, "test": 5}
 SEED_BASE = {"val": 17_000_000, "test": 18_000_000}
 SEED_STRIDE = 100
 CONTROLS = ("correct", "mean", "wrong_description")
+OBSERVATION_INTERVALS = (10, 50)
+ROLLOUT_DEFAULTS = {
+    "actions_per_observation": 50, "plan_retention": 0.0, "retain_gripper": False, "aligned_refresh": False,
+}
+
+
+def observation_options(actions_per_observation, plan_retention=0.0, retain_gripper=False, aligned_refresh=False):
+    """Keep the original 50-step call and saved evidence unchanged."""
+    if type(actions_per_observation) is not int or actions_per_observation not in OBSERVATION_INTERVALS:
+        raise ValueError("Use 10 or 50 actions per observation")
+    if not 0 <= plan_retention <= 1:
+        raise ValueError("Plan retention must be between 0 and 1")
+    options = {} if actions_per_observation == 50 else {"actions_per_observation": actions_per_observation}
+    if plan_retention or retain_gripper:
+        if actions_per_observation != 10:
+            raise ValueError("Plan retention requires a 10-action observation interval")
+        options.update(plan_retention=plan_retention, retain_gripper=retain_gripper)
+    if aligned_refresh:
+        if actions_per_observation != 10:
+            raise ValueError("Aligned refresh requires a 10-action observation interval")
+        options["aligned_refresh"] = True
+    return options
+
+
+def add_plan_arguments(parser):
+    parser.add_argument("--plan-retention", type=float, default=0.0,
+                        help="Fraction of the original 50-action arm plan to keep at each 10-action refresh")
+    parser.add_argument("--retain-gripper", action="store_true",
+                        help="Keep the original gripper trajectory at 10-action refreshes")
+    parser.add_argument("--aligned-refresh", action="store_true",
+                        help="Use the current 10-action segment of each refreshed 50-action prediction")
 
 
 def write_json(path, data):
@@ -126,6 +160,47 @@ def verify_export(root, split, settings):
     }, hashes
 
 
+def original_v3_hashes(tasks, root, settings, result=None):
+    """Check each test adapter against the original v3 export for its own description."""
+    if result is None:
+        candidates = [tasks.parent / "continued" / "result.json"]
+        if root.parent.name == "comparison":
+            candidates.append(root.parent.parent / "result.json")
+        result = next((path for path in candidates if path.is_file()), None)
+    expected = {}
+    if result is not None:
+        from .synthetic_train import PARENT
+
+        reference = read_json(result)
+        examples = reference["scores"]["test"]["original_v3"]["examples"]
+        expected = {row["id"]: row["adapter_sha256"] for row in examples}
+        if (reference["parent_sha256"] != PARENT or len(expected) != len(examples)
+                or expected.keys() != {task["id"] for _, task in settings}
+                or any(row["description_id"] != row["id"] for row in examples)):
+            raise ValueError(f"Original v3 reference differs from the test settings: {result}")
+    else:
+        warnings.warn("No original v3 result.json found. Supply --original-v3-result to verify adapter hashes.",
+                      stacklevel=2)
+    hashes = {}
+    for _, task in settings:
+        name = task["id"]
+        actual = digest(root / f"{name}.safetensors")
+        if result is not None and expected[name] != actual:
+            raise ValueError(f"Original v3 adapter checksum disagrees for {name}: {result}")
+        hashes["original_v3", name] = actual
+    return hashes
+
+
+def reinforcement_inputs(checkpoint, plan):
+    """Check reward-training settings before starting a potentially expensive rollout."""
+    state = torch.load(checkpoint, weights_only=True, map_location="cpu", mmap=True)
+    provenance = state.get("rl_provenance", {})
+    for key, default in ROLLOUT_DEFAULTS.items():
+        if provenance.get(key, default) != plan.get(key, default):
+            raise ValueError(f"Reinforcement rollout settings differ from evaluation: {key}")
+    return provenance.get("parent_sha256"), state.get("rl_step", 0)
+
+
 def record_matches(records, seeds):
     return (
         [record["seed"] for record in records] == seeds
@@ -143,15 +218,16 @@ def record_matches(records, seeds):
 class Rollouts:
     """Load SmolVLA only if a rollout is missing, and share it across both splits."""
 
-    def __init__(self, settings, device, schema, legacy):
+    def __init__(self, settings, device, schema, legacy, plan):
         self.settings = settings
         self.device = device
         self.schema = schema
         self.legacy = legacy
+        self.plan = plan
         self.runner = None
         self.swap = None
 
-    def run(self, adapter, task, scenes, seeds):
+    def run(self, adapter, task, scenes, seeds, **options):
         if self.runner is None:
             from .full_adapter import FullAdapterSwap
 
@@ -160,12 +236,30 @@ class Rollouts:
         self.swap.load(adapter)
         for scene, seed in zip(scenes, seeds, strict=True):
             scene.reset_episode(seed)
-        return play(self.runner, task, scenes, frames=FRAMES)
+        return play(self.runner, task, scenes, frames=FRAMES, **options)
+
+    def method_settings(self, split, method):
+        """Apply the same blend to every refreshed method, skipping native 50-action controls."""
+        if self.plan["version"] == 2:
+            return {}
+        interval = self.plan["actions_per_observation"]
+        if split == "test" and method in {"original_v3", "mean", "wrong_description"}:
+            interval = self.plan["control_actions_per_observation"]
+            if method == "original_v3":
+                interval = self.plan.get("v3_actions_per_observation", interval)
+        settings = {"actions_per_observation": interval}
+        if self.plan["version"] >= 4:
+            settings.update(plan_retention=self.plan["plan_retention"] if interval == 10 else 0.0,
+                            retain_gripper=self.plan["retain_gripper"] if interval == 10 else False)
+        if self.plan.get("aligned_refresh"):
+            settings["aligned_refresh"] = interval == 10
+        return settings
 
     def split(self, split, tasks, methods, output, export_hashes):
         adapters = {}
+        settings = {method: self.method_settings(split, method) for method in methods}
         totals = {
-            method: {"successes": 0, "trials": 0, "clipped_joint_values": 0}
+            method: {"successes": 0, "trials": 0, "clipped_joint_values": 0, **settings[method]}
             for method in methods
         }
         for method, folder in methods.items():
@@ -174,23 +268,25 @@ class Rollouts:
                 name = task["id"]
                 adapter = folder / f"{name}.safetensors"
                 validate_adapter_header(adapter, schema)
-                checksum = digest(adapter) if method == "original_v3" else export_hashes[method, name]
-                adapters[method, name] = adapter, checksum
+                adapters[method, name] = adapter, export_hashes[method, name]
 
         trials = []
         for index, task in tasks:
             name = task["id"]
-            first_seed = SEED_BASE[split] + index * SEED_STRIDE
+            first_seed = self.plan["seed_base"][split] + index * SEED_STRIDE
             seeds = list(range(first_seed, first_seed + STARTS[split]))
             with ExitStack() as stack:
                 scenes = None
                 for method in methods:
                     adapter, adapter_hash = adapters[method, name]
                     path = output / "records" / split / method / f"{name}.json"
+                    options = settings[method]
                     identity = {"task": task, "seeds": seeds, "adapter_sha256": adapter_hash}
                     if path.exists():
                         evidence = read_json(path)
-                        if any(evidence[key] != value for key, value in identity.items()):
+                        if (any(evidence.get(key, default) != options.get(key, default)
+                                for key, default in ROLLOUT_DEFAULTS.items())
+                                or any(evidence[key] != value for key, value in identity.items())):
                             raise ValueError(f"Saved rollout inputs changed for {path}")
                         records = evidence["records"]
                         if not record_matches(records, seeds):
@@ -198,10 +294,12 @@ class Rollouts:
                     else:
                         if scenes is None:
                             scenes = [stack.enter_context(SyntheticScene(task, seed)) for seed in seeds]
-                        records = self.run(adapter, task, scenes, seeds)
+                        call = observation_options(**options) if options else {}
+                        records = self.run(adapter, task, scenes, seeds, **call)
                         if not record_matches(records, seeds):
                             raise ValueError(f"Unexpected rollout shape for {task['id']} ({method})")
-                        write_json(path, dict(identity, records=records))
+                        saved = options if self.plan["version"] >= 4 else call
+                        write_json(path, dict(identity, records=records, **saved))
                     trace_hash = digest(path)
                     subtotal = totals[method]
                     for record in records:
@@ -217,8 +315,14 @@ class Rollouts:
                             "adapter_sha256": adapter_hash, "trace": str(path.relative_to(output)),
                             "trace_sha256": trace_hash,
                         })
+                        if self.plan["version"] >= 3:
+                            trials[-1].update(reward=reward(task, metrics), **options)
                     count = sum(record["metrics"]["success"] for record in records)
                     print(f"{split} {method} {name}: {count}/{len(seeds)}", flush=True)
+        if self.plan["version"] >= 3:
+            for method, total in totals.items():
+                values = [t["reward"] for t in trials if t["method"] == method]
+                total["mean_reward"] = math.fsum(values) / len(values)
         return {"methods": totals, "trials": trials}
 
 
@@ -230,7 +334,23 @@ def reinforced_export(root, checkpoint_hash, split, settings):
 
 
 def evaluate(tasks, candidate_root, output, candidate, device, profile, original_v3=None,
-             validation_only=False, reinforced=None):
+             validation_only=False, reinforced=None, *, actions_per_observation=50,
+             control_actions_per_observation=None, test_seed_base=None,
+             plan_retention=0.0, retain_gripper=False, v3_actions_per_observation=None, aligned_refresh=False,
+             original_v3_result=None):
+    if control_actions_per_observation is None:
+        control_actions_per_observation = actions_per_observation
+    if v3_actions_per_observation is None:
+        # V3 keeps its native plan unless explicitly included in the alignment experiment.
+        v3_actions_per_observation = 50 if aligned_refresh else control_actions_per_observation
+    observation_options(actions_per_observation, plan_retention, retain_gripper, aligned_refresh)
+    observation_options(control_actions_per_observation)
+    observation_options(v3_actions_per_observation)
+    seeds = SEED_BASE.copy()
+    if test_seed_base is not None:
+        if type(test_seed_base) is not int or test_seed_base < SEED_BASE["test"] + 1_000_000:
+            raise ValueError("Choose a fresh test seed base after the previous validation and test ranges")
+        seeds["test"] = test_seed_base
     if (not candidate or len(set(candidate)) != len(candidate)
         or not all(safe_name(name) and name not in {"original_v3", "reinforced"} for name in candidate)):
         raise ValueError("Supply distinct file-safe candidate names")
@@ -248,18 +368,33 @@ def evaluate(tasks, candidate_root, output, candidate, device, profile, original
         "version": 2, "tasks_sha256": digest(tasks), "profile_sha256": digest(profile),
         "schema": schema.to_dict(), "original_v3_schema": legacy.to_dict(),
         "device": device, "candidate_order": list(candidate),
-        "starts": STARTS, "seed_base": SEED_BASE, "seed_stride": SEED_STRIDE,
+        "starts": STARTS, "seed_base": seeds, "seed_stride": SEED_STRIDE,
         "frames": FRAMES, "fps": FPS, "joint_names": list(JOINTS),
-        "wrist_frames": list(WRIST_FRAMES), "draw_seeds": list(DRAW_SEEDS),
+        "wrist_frames": list(range(0, FRAMES, actions_per_observation)), "draw_seeds": list(DRAW_SEEDS),
     }
+    if test_seed_base is not None or 10 in (actions_per_observation, control_actions_per_observation, v3_actions_per_observation):
+        plan.update(version=3, actions_per_observation=actions_per_observation,
+                    control_actions_per_observation=control_actions_per_observation,
+                    control_wrist_frames=list(range(0, FRAMES, control_actions_per_observation)))
+    if aligned_refresh or plan_retention or retain_gripper or v3_actions_per_observation != control_actions_per_observation:
+        plan.update(version=4, plan_retention=plan_retention, retain_gripper=retain_gripper,
+                    v3_actions_per_observation=v3_actions_per_observation,
+                    v3_wrist_frames=list(range(0, FRAMES, v3_actions_per_observation)))
+        if aligned_refresh:
+            plan["aligned_refresh"] = True
+        if plan_retention == 1:
+            # Full retention skips forward passes that cannot change an action.
+            for key in ("wrist_frames", "control_wrist_frames", "v3_wrist_frames"):
+                plan[key] = list(range(0, FRAMES, 50))
     output.mkdir(parents=True, exist_ok=True)
     plan_path = output / "plan.json"
-    if plan_path.exists():
-        if read_json(plan_path) != plan:
-            raise ValueError(f"Evaluation settings changed for {output}")
-    else:
+    if plan_path.exists() and read_json(plan_path) != plan:
+        raise ValueError(f"Evaluation settings changed for {output}")
+    if reinforced is not None:
+        rl_parent, rl_step = reinforcement_inputs(reinforced, plan)
+    if not plan_path.exists():
         write_json(plan_path, plan)
-    rollouts = Rollouts(settings, device, schema, legacy)
+    rollouts = Rollouts(settings, device, schema, legacy, plan)
     validation_exports = {}
     validation_hashes = {}
     for name in candidate:
@@ -291,16 +426,15 @@ def evaluate(tasks, candidate_root, output, candidate, device, profile, original
     # Keep the supervised winner fixed. The reinforcement run can only be a
     # continuation of that checkpoint and is compared on identical starts.
     if reinforced is not None:
-        state = torch.load(reinforced, weights_only=True, map_location="cpu", mmap=True)
         parent = validation_exports[winner]["checkpoint_sha256"]
-        if state.get("rl_provenance", {}).get("parent_sha256") != parent or state.get("rl_step", 0) < 1:
+        if rl_parent != parent or rl_step < 1:
             raise ValueError("Reinforcement must continue the supervised validation winner")
         rl_root = candidate_root / reinforced.stem
         rl_digest = digest(reinforced)
         export, hashes = reinforced_export(rl_root, rl_digest, "val", selected["val"])
         comparison = rollouts.split("val", selected["val"], {"reinforced": rl_root / "correct"}, output, hashes)
         summary["reinforced"] = {
-            "steps": state["rl_step"], "parent_sha256": parent, "checkpoint_sha256": rl_digest,
+            "steps": rl_step, "parent_sha256": parent, "checkpoint_sha256": rl_digest,
             "validation": dict(comparison, export=export),
         }
     if ("reinforced" in previous or summary["test"] is not None) and (
@@ -314,6 +448,7 @@ def evaluate(tasks, candidate_root, output, candidate, device, profile, original
             raise ValueError("Selected candidate's validation and test exports use different checkpoints")
         test_methods = {name: candidate_root / winner / name for name in CONTROLS}
         test_methods["original_v3"] = original_v3 or candidate_root / "original_v3"
+        test_hashes.update(original_v3_hashes(tasks, test_methods["original_v3"], selected["test"], original_v3_result))
         if reinforced is not None:
             rl_export, hashes = reinforced_export(rl_root, rl_digest, "test", selected["test"])
             test_methods["reinforced"] = rl_root / "correct"
@@ -337,8 +472,19 @@ if __name__ == "__main__":
     parser.add_argument("--device", choices=("cpu", "mps", "cuda"), default="cpu")
     parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
     parser.add_argument("--original-v3", type=Path, help="Folder containing v3 test adapters")
+    parser.add_argument("--original-v3-result", type=Path,
+                        help="Require original v3 hashes from this result.json (auto-detected in continued/)")
     parser.add_argument("--reinforced", type=Path, help="Second-stage checkpoint to compare with its supervised parent")
     parser.add_argument("--validation-only", action="store_true")
+    parser.add_argument("--actions-per-observation", type=int, choices=OBSERVATION_INTERVALS, default=50,
+                        help="Actions before each new wrist image for validation and test")
+    parser.add_argument("--control-actions-per-observation", type=int, choices=OBSERVATION_INTERVALS,
+                        help="Override only the v3, mean and wrong-description test intervals")
+    parser.add_argument("--v3-actions-per-observation", type=int, choices=OBSERVATION_INTERVALS,
+                        help="Override v3 only. Set to 10 to include v3 in aligned refresh")
+    add_plan_arguments(parser)
+    parser.add_argument("--test-seed-base", type=int,
+                        help="Use a fresh test range (e.g. 90000000) while keeping validation fixed")
     torch.set_num_threads(4)
     result = evaluate(**vars(parser.parse_args()))
     print(json.dumps({"selected_candidate": result["selected_candidate"],

@@ -40,3 +40,7 @@ The desktop tests check the 450-action app run, the unchanged benchmark, safe sa
 The `test_multilayer*` suite covers specialist screening, retries, direct weight-loss values and gradients, the billion-parameter shape count, pretraining, reward signs, interruption recovery and paired evaluation. The full sequence uses a reduced network in CPU tests. The physics checks exercise all six task families with MuJoCo.
 
 `test_multilayer_convergence.py` checks that early hints cannot stop training, tied scores follow the improvement threshold, budget and plateau stops are distinct, and the chosen checkpoints reproduce the validation adapters.
+
+The `test_grasp_*` checks cover how the camera lines up with the next action, how corrections exclude deliberate misses, and whether movement errors reach the generator through a frozen robot model. They check paired starts, gripper timing, layout separation, specialist retries and exact restoration of compressed weights. `test_wide_output.py` checks the new decoder and compatibility with saved checkpoints. Run the MuJoCo tests in the policy environment.
+
+The timing checks compare both fresh and time-aligned wrist predictions with the original open-loop segment. The accumulation test compares a multi-task update against the average gradient computed directly.

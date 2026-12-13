@@ -15,3 +15,5 @@
 [Synthetic SO-101 training](synthetic-training.md) records the 50-demo baseline, the comparison with 16 demos, the six task families, the 252 fitted files, the cost of continuing hackathon-v3 and the results on fresh starting positions.
 
 [Full-policy training](full-policy-training.md) reports how 192 specialists qualified, when the billion-parameter generator stopped improving and where both stages failed on the 30 held-out trials.
+
+[Grasp experiments](grasp-training.md) separate the effect of compression, camera timing, action imitation and simulation rewards on an SO-101 pickup.

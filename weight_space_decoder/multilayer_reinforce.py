@@ -15,6 +15,7 @@ from torch.distributions import Normal
 
 from .adapters import save_adapter
 from .full_adapter import FullAdapterSwap
+from .grasp_objective import GraspFocusScene, grasp_reward
 from .multilayer_evaluate import record_matches, write_json
 from .multilayer_generator import decode, digest, network_from_checkpoint, read_accepted, read_inputs
 from .multilayer_reward import reward
@@ -95,10 +96,11 @@ def save_checkpoint(path, state):
             temporary.unlink(missing_ok=True)
 
 
-def trial_rewards(task, records, seeds):
+def trial_rewards(task, records, seeds, *, grasp_focus=False):
     if not record_matches(records, seeds):
         raise ValueError(f"Incorrect rollout length or paired starts: {task['id']}")
-    values = [float(reward(task, trial["metrics"])) for trial in records]
+    score = grasp_reward if grasp_focus else reward
+    values = [float(score(task, trial["metrics"])) for trial in records]
     if any(
         not math.isfinite(value)
         or (value != 1.0 if trial["metrics"]["success"] else not -1.0 <= value < 0)
@@ -108,10 +110,35 @@ def trial_rewards(task, records, seeds):
     return values
 
 
-def rollout_pair(runner, swap, task, seeds, coefficients, schema, space, scratch):
+def observation_options(actions_per_observation, plan_retention, retain_gripper, aligned_refresh=False):
+    if type(actions_per_observation) is not int or not 1 <= actions_per_observation <= 50:
+        raise ValueError("Choose between 1 and 50 actions per wrist observation")
+    if not 0 <= plan_retention <= 1:
+        raise ValueError("Plan retention must be between 0 and 1")
+    options = {}
+    if actions_per_observation != 50:
+        options["actions_per_observation"] = actions_per_observation
+    if plan_retention or retain_gripper:
+        if actions_per_observation != 10:
+            raise ValueError("Plan retention requires a 10-action observation interval")
+        options.update(plan_retention=plan_retention, retain_gripper=retain_gripper)
+    if aligned_refresh:
+        if actions_per_observation != 10:
+            raise ValueError("Aligned refresh requires a 10-action observation interval")
+        options["aligned_refresh"] = True
+    return options
+
+
+def rollout_pair(
+    runner, swap, task, seeds, coefficients, schema, space, scratch, *,
+    grasp_focus=False, actions_per_observation=50, plan_retention=0.0, retain_gripper=False,
+    aligned_refresh=False,
+):
     results = {}
+    scene_type = GraspFocusScene if grasp_focus else SyntheticScene
+    observation = observation_options(actions_per_observation, plan_retention, retain_gripper, aligned_refresh)
     with ExitStack() as stack, TemporaryDirectory(dir=scratch) as tmp:
-        scenes = [stack.enter_context(SyntheticScene(task, seed)) for seed in seeds]
+        scenes = [stack.enter_context(scene_type(task, seed)) for seed in seeds]
         try:
             for label, score in zip(("plus", "minus"), coefficients, strict=True):
                 path = Path(tmp) / "sample.safetensors"
@@ -119,8 +146,8 @@ def rollout_pair(runner, swap, task, seeds, coefficients, schema, space, scratch
                 swap.load(path)
                 for sim, seed in zip(scenes, seeds, strict=True):
                     sim.reset_episode(seed)
-                records = play(runner, task, scenes, frames=FRAMES)
-                rewards = trial_rewards(task, records, seeds)
+                records = play(runner, task, scenes, frames=FRAMES, **observation)
+                rewards = trial_rewards(task, records, seeds, grasp_focus=grasp_focus)
                 results[label] = {
                     "adapter_sha256": digest(path),
                     "trials": [dict(trial, reward=value) for trial, value in zip(records, rewards, strict=True)],
@@ -130,11 +157,11 @@ def rollout_pair(runner, swap, task, seeds, coefficients, schema, space, scratch
     return results
 
 
-def reward_tensor(task, receipt, seeds, device):
+def reward_tensor(task, receipt, seeds, device, *, grasp_focus=False):
     averages = []
     for label in ("plus", "minus"):
         trials = receipt[label]["trials"]
-        values = trial_rewards(task, trials, seeds)
+        values = trial_rewards(task, trials, seeds, grasp_focus=grasp_focus)
         if values != [trial["reward"] for trial in trials]:
             raise ValueError(f"Saved rewards do not match the simulator outcomes: {task['id']}")
         averages.append(sum(values) / len(values))
@@ -144,7 +171,8 @@ def reward_tensor(task, receipt, seeds, device):
 def run(
     checkpoint, accepted, capabilities, vectors, output, *, steps=None, starts=2,
     sigma=0.5, lr=None, seed=17, device="cpu", profile=PROFILE_PATH, tasks=None,
-    save_every=None, monitor=None,
+    save_every=None, monitor=None, grasp_focus=False, actions_per_observation=50,
+    plan_retention=0.0, retain_gripper=False, aligned_refresh=False,
 ):
     adaptive = steps is None
     if adaptive != (monitor is not None):
@@ -154,6 +182,7 @@ def run(
             or (lr is not None and (not math.isfinite(lr) or lr <= 0))
             or (save_every is not None and save_every < 1)):
         raise ValueError("Choose positive steps, sigma, learning rate and save interval, with 1–100 paired starts")
+    rollout_options = observation_options(actions_per_observation, plan_retention, retain_gripper, aligned_refresh)
     if output.resolve() == checkpoint.resolve() or output.parent.resolve() != checkpoint.parent.resolve():
         raise ValueError("Save the reinforcement checkpoint beside the supervised checkpoint with a new filename")
     saved, schema, space, original, text, grouped, hashes = frozen_inputs(
@@ -185,6 +214,11 @@ def run(
         provenance.update(version=2, optimizer=optimization, exploration="plan", layer_decoder_frozen=True)
     if adaptive:
         provenance["validation_interval"] = VALIDATION_INTERVAL
+    provenance.update(rollout_options)
+    reward_options = {}
+    if grasp_focus:
+        reward_options["grasp_focus"] = True
+        provenance["grasp_focus_sha256"] = digest(Path(__file__).with_name("grasp_objective.py"))
     template = {name: value for name, value in saved.items() if name != "state"}
     evidence = output.with_suffix(".rollouts")
     state = saved
@@ -279,10 +313,13 @@ def run(
             with torch.no_grad():
                 coefficients = model.decode_plan(samples) if billion else samples
             receipt = {
-                **header, **rollout_pair(runner, swap, task, seeds, coefficients, schema, space, evidence)
+                **header, **rollout_pair(
+                    runner, swap, task, seeds, coefficients, schema, space, evidence,
+                    **rollout_options, **reward_options,
+                ),
             }
             write_json(path, receipt)
-        rewards = reward_tensor(task, receipt, seeds, device)
+        rewards = reward_tensor(task, receipt, seeds, device, **reward_options)
         reward_tie = rewards[0].item() == rewards[1].item()
         grad_norm = 0.0
         if not reward_tie:
@@ -332,5 +369,10 @@ if __name__ == "__main__":
     parser.add_argument("--device", choices=("cpu", "mps", "cuda"), default="cpu")
     parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
     parser.add_argument("--tasks", type=Path, help="Original simulator manifest, if separate from capabilities")
+    parser.add_argument("--grasp-focus", action="store_true", help="Grade failed grasps by alignment and lift")
+    parser.add_argument("--actions-per-observation", type=int, default=50, help="Run this many actions before taking a fresh wrist image")
+    parser.add_argument("--plan-retention", type=float, default=0.0, help="Retain this fraction of the original plan at a 10-action cadence")
+    parser.add_argument("--retain-gripper", action="store_true", help="Keep the original jaw action for each 50-action plan")
+    parser.add_argument("--aligned-refresh", action="store_true", help="Use the refreshed action slots matching elapsed time in each 50-action plan")
     torch.set_num_threads(4)
     run(**vars(parser.parse_args()))

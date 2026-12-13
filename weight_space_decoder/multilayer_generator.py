@@ -20,7 +20,7 @@ from torch.nn import functional as F
 from .adapters import AdapterSchema, canonicalize, save_adapter, validate_adapter_header
 from .layer_generator import align
 from .multilayer_network import ResidualGenerator
-from .multilayer_pretrain import PretrainedGenerator, warmup
+from .multilayer_pretrain import CODE_WIDTH, PLAN_WIDTH, PretrainedGenerator, warmup
 from .smolvla import BASE_MODEL, BASE_REVISION
 from .study import rows
 
@@ -284,6 +284,7 @@ def build_network(config):
     )
     return PretrainedGenerator(
         conditioner, config["condition_width"], config["output_width"], config["layers"], config["seed"],
+        decoder_width=config.get("decoder_width", CODE_WIDTH),
     )
 
 
@@ -307,7 +308,7 @@ def peak_memory(device):
 
 
 def train(accepted, capabilities, vectors, output, epochs, width, device, seed,
-          size="tiny", hints=None, warm=520, encoder_steps=240, monitor=None):
+          size="tiny", hints=None, warm=520, encoder_steps=240, monitor=None, decoder_width=None):
     """Run fixed checkpoints or let the validation monitor select and stop training."""
     if (epochs is None) != (monitor is not None):
         raise ValueError("Supply either fixed epochs or a convergence monitor")
@@ -316,11 +317,15 @@ def train(accepted, capabilities, vectors, output, epochs, width, device, seed,
     if size not in ("tiny", "billion"):
         raise ValueError("Expected a tiny or billion generator")
     billion = size == "billion"
+    if decoder_width is not None and (not billion or type(decoder_width) is not int or decoder_width < PLAN_WIDTH):
+        raise ValueError("A wider decoder needs --size billion and a width of at least 32")
     tasks, text = read_inputs(capabilities, vectors)
     admitted, indices, paths, schema = read_accepted(accepted, tasks)
     text = text[indices].to(device) * math.sqrt(text.shape[1])
     if len(torch.unique(text, dim=0)) < 2:
         raise ValueError("Need at least two distinct accepted descriptions")
+    if decoder_width is not None and decoder_width < min(width, len(admitted) - 1):
+        raise ValueError("Decoder width must cover all requested output scores")
     hashes = {"accepted": digest(accepted), "capabilities": digest(capabilities), "vectors": digest(vectors)}
     if billion:
         if (hints is None or (warm is not None and warm < 2)
@@ -347,6 +352,8 @@ def train(accepted, capabilities, vectors, output, epochs, width, device, seed,
                   layers=len(schema.layers), seed=seed)
     if billion:
         config.update(BILLION)
+        if decoder_width is not None:
+            config["decoder_width"] = decoder_width
     else:
         config.update(hidden=max(16, min(64, 8 * len(text))), depth=0, expansion=0)
     torch.manual_seed(seed)
@@ -556,6 +563,7 @@ def main():
     fit.add_argument("--width", type=int, default=12, help="maximum shared principal components")
     fit.add_argument("--seed", type=int, default=17)
     fit.add_argument("--size", choices=("tiny", "billion"), default="tiny")
+    fit.add_argument("--decoder-width", type=int, help="Widen the billion model's recurrent layer codes (minimum 32)")
     fit.add_argument("--hints", type=Path, help="Original scene-description vectors for initial pretraining")
     fit.add_argument("--warm", type=int, default=520)
     fit.add_argument("--encoder-steps", type=int, default=240)

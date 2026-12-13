@@ -23,6 +23,11 @@ COLORS = {
     "pink": (.91, .25, .55), "white": (.94, .94, .9), "black": (.08, .08, .08),
     "brown": (.48, .28, .14), "gray": (.47, .49, .5),
 }
+TABLE_TONES = {
+    "sand": ((.76, .67, .50), (.28, .19, .12)),
+    "slate": ((.59, .68, .75), (.14, .20, .29)),
+    "sage": ((.64, .72, .59), (.18, .27, .20)),
+}
 
 
 def _vector(values):
@@ -66,13 +71,16 @@ OBJECTS = {
 def _add_object(body, task):
     shape = task["object"]
     pieces, _, _ = OBJECTS[shape]
+    scale = task.get("object_scale", 1.0)
     for idx, (kind, size, pos) in enumerate(pieces):
         attrs = {}
         if kind == "capsule":
             attrs["quat"] = ".70710678 0 .70710678 0"
         color = "gray" if shape == "screwdriver" and idx == 1 else task["color"]
-        ET.SubElement(body, "geom", name=f"object_{idx}", type=kind, size=_vector(size),
-                      pos=_vector(pos), rgba=_rgba(color), mass=str(.024 / len(pieces)),
+        ET.SubElement(body, "geom", name=f"object_{idx}", type=kind,
+                      size=_vector(scale * value for value in size),
+                      pos=_vector(scale * value for value in pos),
+                      rgba=_rgba(color), mass=str(.024 / len(pieces)),
                       condim="6", friction="1.6 .008 .0006", **attrs)
 
 
@@ -91,6 +99,14 @@ def _model_xml(task, start_xyz, goal_xy, yaw):
     if task["table"] == "plain":
         table.attrib.pop("material")
         table.set("rgba", ".65 .64 .60 1")
+    if "table_tone" in task:
+        light, dark = TABLE_TONES[task["table_tone"]]
+        if task["table"] == "checker":
+            texture = root.find("asset/texture[@name='mat']")
+            texture.set("rgb1", _vector(dark))
+            texture.set("rgb2", _vector(light))
+        else:
+            table.set("rgba", _vector((*light, 1.0)))
     body = world.find("body[@name='block']")
     body.set("pos", _vector(start_xyz))
     body.set("euler", f"0 0 {yaw}")
@@ -148,8 +164,9 @@ class SyntheticScene(SO101Sim):
         self.fps = FPS
         self.renderer = None
         self.kind = _destination_kind(task["destination"])
-        self.object_height = OBJECTS[task["object"]][1]
-        self.object_radius = OBJECTS[task["object"]][2]
+        scale = task.get("object_scale", 1.0)
+        self.object_height = OBJECTS[task["object"]][1] * scale
+        self.object_radius = OBJECTS[task["object"]][2] * scale
         if layout is None:
             layout = _model_xml(task, (0, 0, self.object_height), (0, 0), 0.)
         xml, self.inner, self.floor = layout
@@ -170,11 +187,11 @@ class SyntheticScene(SO101Sim):
         self.rng = np.random.default_rng(seed)
         task = self.task
         start = _table_xy(task["start_pan"] + self.rng.uniform(-.025, .025),
-                          .2112 + self.rng.uniform(-.007, .007))
+                          task.get("start_radius", .2112) + self.rng.uniform(-.007, .007))
         self.goal_xy = _table_xy(task["pan"] + self.rng.uniform(-.025, .025),
-                                 .2112 + self.rng.uniform(-.005, .005))
+                                 task.get("goal_radius", .2112) + self.rng.uniform(-.005, .005))
         self.start_xyz = np.array([*start, self.object_height])
-        yaw = self.rng.uniform(-.10, .10)
+        yaw = task.get("object_yaw", 0.0) + self.rng.uniform(-.10, .10)
         self.initial_rad = _target(np.asarray(HOME) + self.rng.uniform(-.025, .025, 6))
         self.model.qpos0[6:9] = self.start_xyz
         self.model.qpos0[9:13] = [np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]

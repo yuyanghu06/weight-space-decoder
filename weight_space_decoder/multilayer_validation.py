@@ -9,7 +9,7 @@ import torch
 
 from .adapters import save_adapter
 from .full_adapter import FullAdapterSwap
-from .multilayer_evaluate import SEED_BASE, SEED_STRIDE, STARTS, load_settings, record_matches
+from .multilayer_evaluate import SEED_BASE, SEED_STRIDE, STARTS, load_settings, observation_options, record_matches
 from .multilayer_generator import decode, digest, read_inputs
 from .multilayer_reward import reward
 from .policy import Profile, SO101Policy
@@ -20,7 +20,11 @@ from .synthetic_scene import FPS, FRAMES, SyntheticScene
 class Validation:
     """Evaluate the same six settings and three starts per setting every time."""
 
-    def __init__(self, tasks, capabilities, vectors, profile, device, scratch):
+    def __init__(self, tasks, capabilities, vectors, profile, device, scratch, *, actions_per_observation=50,
+                 plan_retention=0.0, retain_gripper=False, aligned_refresh=False):
+        self.observation_options = observation_options(
+            actions_per_observation, plan_retention, retain_gripper, aligned_refresh,
+        )
         self.settings = load_settings(tasks)["val"]
         descriptions, text = read_inputs(capabilities, vectors)
         for index, task in self.settings:
@@ -63,6 +67,7 @@ class Validation:
         finally:
             model.train(training)
         return {
+            **self.observation_options,
             "successes": sum(record["metrics"]["success"] for record in records),
             "trials": len(records),
             "mean_reward": math.fsum(record["reward"] for record in records) / len(records),
@@ -83,7 +88,7 @@ class Validation:
                     swap.load(path)
                     with ExitStack() as stack:
                         scenes = [stack.enter_context(SyntheticScene(task, seed)) for seed in seeds]
-                        trials = play(runner, task, scenes, frames=FRAMES)
+                        trials = play(runner, task, scenes, frames=FRAMES, **self.observation_options)
                 finally:
                     swap.restore()
                 if not record_matches(trials, seeds):

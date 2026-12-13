@@ -12,10 +12,20 @@ from .adapters import load_adapter, merge_adapter, validate_adapter_header
 from .policy import HIGH, LOW, Profile, SO101Policy
 from .smolvla import smolvla_schema
 from .so101 import JOINTS
+from .synthetic_baseline import ACTION_ROWS, ACTIONS_PER_VIEW
 from .synthetic_fit import PROFILE_PATH, digest, observe
-from .synthetic_scene import FPS, FRAMES, WRIST_FRAMES, SyntheticScene
+from .synthetic_scene import FPS, FRAMES, SyntheticScene
 
 DRAW_SEEDS = tuple(17 + 1000 * i for i in range(8))
+
+
+def _check_observation_interval(actions_per_observation):
+    if type(actions_per_observation) is not int or not 1 <= actions_per_observation <= ACTIONS_PER_VIEW:
+        raise ValueError(f"Actions per observation must be an integer from 1 to {ACTIONS_PER_VIEW}")
+
+
+def _noise(streams):
+    return torch.stack([torch.randn(ACTIONS_PER_VIEW, 32, generator=stream) for stream in streams])
 
 
 class AdapterSwap:
@@ -37,9 +47,32 @@ class AdapterSwap:
         merge_adapter(self.policy, self.schema, factors)
 
 
-def play(runner, task, scenes, *, frames=FRAMES):
-    """Start the noise streams afresh for each method, shared across its paired starts."""
+def play(
+    runner, task, scenes, *, frames=FRAMES, actions_per_observation=ACTIONS_PER_VIEW,
+    plan_retention=0.0, retain_gripper=False, aligned_refresh=False,
+):
+    """Blend refreshed prefixes with the same times in the original 50-action plan.
+
+    Plan retention is the original plan's fraction. Retaining the gripper
+    keeps its original trajectory regardless of the blend on the arm joints.
+    Aligned refresh uses the same time slice in both predictions.
+    """
+    _check_observation_interval(actions_per_observation)
+    if not 0 <= plan_retention <= 1:
+        raise ValueError("Plan retention must be between 0 and 1")
+    retain_plan = bool(plan_retention or retain_gripper)
+    if retain_plan and actions_per_observation != 10:
+        raise ValueError("Plan retention requires a 10-action observation interval")
+    if aligned_refresh and actions_per_observation != 10:
+        raise ValueError("Aligned refresh requires a 10-action observation interval")
+    if plan_retention == 1:
+        # Fresh predictions cannot affect any control at full retention.
+        actions_per_observation = ACTIONS_PER_VIEW
+        retain_plan = False
     streams = [torch.Generator().manual_seed(seed) for seed in DRAW_SEEDS]
+    # Keep the original draws at the original observation frames. Extra
+    # observations get their own streams so they cannot shift these draws.
+    original_noise = {frame: _noise(streams) for frame in range(0, frames, ACTIONS_PER_VIEW)}
     records = [
         {
             "seed": sim.seed,
@@ -51,20 +84,38 @@ def play(runner, task, scenes, *, frames=FRAMES):
         }
         for sim in scenes
     ]
-    for start in range(0, frames, 50):
+    anchor = None
+    for start in range(0, frames, actions_per_observation):
         wrist = torch.from_numpy(np.stack([sim.wrist_image() for sim in scenes]))
         state = torch.tensor(
             np.stack([sim.state for sim in scenes]), dtype=torch.float32
         )
-        noise = torch.stack([torch.randn(50, 32, generator=rng) for rng in streams])
+        noise = original_noise.get(start)
+        if noise is None:
+            noise = _noise([
+                torch.Generator().manual_seed(1_000_000 + start * 10_000 + seed)
+                for seed in DRAW_SEEDS
+            ])
         _, predictions = observe(
             runner, task["command"], state, wrist, noise.expand(len(scenes), -1, -1, -1)
         )
         chunks = predictions.mean(1).double().numpy()
-        if chunks.shape != (len(scenes), 50, 6) or not np.isfinite(chunks).all():
+        if chunks.shape != (len(scenes), ACTIONS_PER_VIEW, ACTION_ROWS) or not np.isfinite(chunks).all():
             raise ValueError("Expected finite chunks of 50 six-joint actions")
-        for sim, record, raw in zip(scenes, records, chunks, strict=True):
-            raw = raw[: frames - start]
+        length = min(actions_per_observation, frames - start)
+        offset = start % ACTIONS_PER_VIEW
+        fresh_start = offset if aligned_refresh else 0
+        selected = chunks[:, fresh_start:fresh_start + length]
+        if retain_plan:
+            if offset == 0:
+                anchor = chunks
+            else:
+                retained = anchor[:, offset:offset + length]
+                if plan_retention:
+                    selected = plan_retention * retained + (1 - plan_retention) * selected
+                if retain_gripper:
+                    selected[:, :, -1] = retained[:, :, -1]
+        for sim, record, raw in zip(scenes, records, selected, strict=True):
             actions = np.clip(raw, LOW, HIGH)
             record["clipped_joint_values"] += int(np.count_nonzero(actions != raw))
             record["targets_rad"].extend(actions.tolist())
@@ -77,7 +128,11 @@ def play(runner, task, scenes, *, frames=FRAMES):
     return records
 
 
-def evaluate(tasks, adapter_root, output, starts, split, device, profile):
+def evaluate(
+    tasks, adapter_root, output, starts, split, device, profile, *,
+    actions_per_observation=ACTIONS_PER_VIEW,
+):
+    _check_observation_interval(actions_per_observation)
     rows = [json.loads(line) for line in tasks.read_text().splitlines() if line.strip()]
     selected = [(i, t) for i, t in enumerate(rows) if t["split"] == split]
     methods = sorted(folder for folder in adapter_root.iterdir() if folder.is_dir())
@@ -111,7 +166,7 @@ def evaluate(tasks, adapter_root, output, starts, split, device, profile):
         "frames": FRAMES,
         "fps": FPS,
         "joint_names": JOINTS,
-        "wrist_frames": WRIST_FRAMES,
+        "wrist_frames": tuple(range(0, FRAMES, actions_per_observation)),
         "draw_seeds": DRAW_SEEDS,
         "path_mse_rad2_definition": (
             "Squared difference between the 150 six-joint targets sent to the "
@@ -124,6 +179,8 @@ def evaluate(tasks, adapter_root, output, starts, split, device, profile):
         },
         "trials": [],
     }
+    if actions_per_observation != ACTIONS_PER_VIEW:
+        summary["actions_per_observation"] = actions_per_observation
     for index, task in selected:
         name = task["id"]
         seeds = [9_000_000 + index * starts + i for i in range(starts)]
@@ -139,7 +196,10 @@ def evaluate(tasks, adapter_root, output, starts, split, device, profile):
                 swap.load(adapter)
                 for sim, seed in zip(scenes, seeds, strict=True):
                     sim.reset_episode(seed)
-                records = play(runner, task, scenes)
+                if actions_per_observation == ACTIONS_PER_VIEW:
+                    records = play(runner, task, scenes)
+                else:
+                    records = play(runner, task, scenes, actions_per_observation=actions_per_observation)
                 trace = output / folder.name / f"{name}.json"
                 trace.parent.mkdir(exist_ok=True)
                 evidence = {
@@ -147,6 +207,8 @@ def evaluate(tasks, adapter_root, output, starts, split, device, profile):
                     "adapter_sha256": digest(adapter),
                     "records": records,
                 }
+                if actions_per_observation != ACTIONS_PER_VIEW:
+                    evidence["actions_per_observation"] = actions_per_observation
                 trace.write_text(json.dumps(evidence, allow_nan=False) + "\n")
                 totals = summary["methods"][folder.name]
                 for record, reference in zip(records, references, strict=True):
@@ -189,6 +251,10 @@ if __name__ == "__main__":
         parser.add_argument(arg, type=Path)
     parser.add_argument("--profile", type=Path, default=PROFILE_PATH)
     parser.add_argument("--starts", type=int, default=3)
+    parser.add_argument(
+        "--actions-per-observation", type=int, default=ACTIONS_PER_VIEW,
+        help="Number of actions to execute before rereading the wrist camera and joint state",
+    )
     parser.add_argument("--device", choices=("cpu", "mps", "cuda"), default="cpu")
     parser.add_argument("--split", choices=("train", "val", "test"), default="test")
     torch.set_num_threads(4)

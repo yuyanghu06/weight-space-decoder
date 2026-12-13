@@ -9,10 +9,12 @@ import time
 import torch
 
 from .adapters import AdapterSchema
-from .multilayer_evaluate import write_json
+from .multilayer_evaluate import OBSERVATION_INTERVALS, add_plan_arguments, observation_options, write_json
 from .multilayer_generator import train
 from .multilayer_reinforce import run as reinforce, save_checkpoint
 from .multilayer_validation import Validation
+
+BASIS_WIDTHS = (32, 64, 96)
 
 
 class Monitor:
@@ -33,6 +35,11 @@ class Monitor:
         self.schema = None
 
     def setup(self, output, schema, device, metadata):
+        config = metadata.get("network_config", {})
+        if "decoder_width" in config:
+            self.summary["decoder_width"] = config["decoder_width"]
+        if "output_width" in config:
+            self.summary["basis_width"] = config["output_width"]
         self.schema = schema
         self.space = [Path(output) / "space" / f"{i:04d}.safetensors" for i in range(len(schema.layers))]
 
@@ -74,20 +81,41 @@ class Monitor:
         return summary["stop_reason"] is not None
 
 
-def run(stage, accepted, source, output, profile, device, scratch, deadline=None):
+def run(stage, accepted, source, output, profile, device, scratch, deadline=None, decoder_width=None,
+        grasp_focus=False, actions_per_observation=50, basis_width=32, plan_retention=0.0, retain_gripper=False,
+        aligned_refresh=False):
+    rollout = observation_options(actions_per_observation, plan_retention, retain_gripper, aligned_refresh)
+    if basis_width not in BASIS_WIDTHS:
+        raise ValueError("Choose a basis width of 32, 64 or 96")
+    if stage == "supervised":
+        if grasp_focus:
+            raise ValueError("Grasp focus applies to reinforcement")
+        if basis_width > 32:
+            if decoder_width is None:
+                decoder_width = basis_width
+            elif decoder_width < basis_width:
+                raise ValueError("Decoder width must be at least as wide as the requested basis")
+    elif decoder_width is not None or basis_width != 32:
+        raise ValueError("Set basis and decoder widths during supervised training; reinforcement uses that checkpoint")
     tasks = source / "tasks.jsonl"
     capabilities = source / "capabilities.jsonl"
     vectors = source / "capabilities.pt"
-    validator = Validation(tasks, capabilities, vectors, profile, device, scratch)
+    validator = Validation(tasks, capabilities, vectors, profile, device, scratch, **rollout)
     supervised = output / "supervised.pt"
     checkpoint = supervised if stage == "supervised" else output / "rl.pt"
     monitor = Monitor(stage, checkpoint, validator, deadline=deadline)
+    monitor.summary.update(rollout)
     if stage == "supervised":
-        train(accepted, capabilities, vectors, output, epochs=None, width=32, device=device, seed=17,
-              size="billion", hints=source / "text.pt", warm=None, encoder_steps=None, monitor=monitor)
+        monitor.summary["basis_width_requested"] = basis_width
+        train(accepted, capabilities, vectors, output, epochs=None, width=basis_width, device=device, seed=17,
+              size="billion", hints=source / "text.pt", warm=None, encoder_steps=None,
+              monitor=monitor, decoder_width=decoder_width)
     else:
+        if grasp_focus:
+            monitor.summary.update(grasp_focus=True, actions_per_observation=actions_per_observation)
         reinforce(supervised, accepted, capabilities, vectors, checkpoint, steps=None, starts=2,
-                  device=device, profile=profile, tasks=tasks, monitor=monitor)
+                  device=device, profile=profile, tasks=tasks, monitor=monitor,
+                  grasp_focus=grasp_focus, **rollout)
     return monitor.summary
 
 
@@ -100,5 +128,12 @@ if __name__ == "__main__":
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument("--scratch", type=Path, required=True, help="Temporary directory for validation adapters")
     parser.add_argument("--deadline", type=float, help="Unix time to stop at a validation check for budget reasons")
+    parser.add_argument("--basis-width", type=int, choices=BASIS_WIDTHS, default=32,
+                        help="Maximum coefficients per layer in supervised training")
+    parser.add_argument("--decoder-width", type=int, help="Opt-in wider layer codes for supervised training")
+    parser.add_argument("--grasp-focus", action="store_true", help="Use the grasp-focused reinforcement reward")
+    parser.add_argument("--actions-per-observation", type=int, choices=OBSERVATION_INTERVALS, default=50,
+                        help="Actions before each new wrist image in validation and reinforcement")
+    add_plan_arguments(parser)
     torch.set_num_threads(4)
     run(**vars(parser.parse_args()))
