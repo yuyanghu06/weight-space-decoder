@@ -3,7 +3,6 @@
 from collections import Counter
 import json
 from pathlib import Path
-import re
 
 from .so101 import _scene
 from .synthetic_scene import OBJECTS, SyntheticScene, _model_xml, _table_xy
@@ -83,54 +82,19 @@ def find_scene(vector, root=ROOT):
     return nearest_scene(vector, index)
 
 
-def movement_scene(scene, prompt):
-    """Use the retrieved layout and choose one of the learned left, hold or right paths."""
-    original = scene["task"]
-    if original is None:
-        # The two historical red-cube XML files use different body names and
-        # scoring. Build their movement equivalents with the training simulator.
+def movement_scene(scene):
+    """Keep the embedding match intact and adapt the two older red-cube layouts."""
+    task = scene["task"]
+    if task is None:
+        # The original XML uses different body names and scoring. Express the
+        # same red cube and optional tray in the current simulator's format.
         hold = scene["skill"] == "hold"
         task = dict(id=scene["id"], task_id=scene["id"], table="checker",
                     object="cube", color="red", start_pan=0., scored=True,
                     destination="hold" if hold else "tray", destination_color="red",
-                    pan=0. if hold else .72)
-    else:
-        task = dict(original)
-
-    direction = 0 if task["destination"] == "hold" else (-1 if task["pan"] < 0 else 1)
-    requested = direction
-    words = prompt.lower()
-    sides = re.findall(r"\b(left|right)\b", words)
-    if re.search(r"\b(hold|holding|held)\b", words):
-        requested = 0
-    elif sides and (direction or re.search(r"\b(put|place|move|drop|carry)\b", words)):
-        # In “from the left to the right”, only the destination picks the path.
-        requested = -1 if sides[-1] == "left" else 1
-
-    if bool(requested) != bool(direction):
-        # A cached placement has a slot, a hold does not. Rebuild the changed
-        # layout instead of reusing incompatible geometry or scoring a prop.
-        for key in ("scene_id", "inner", "floor"):
-            task.pop(key, None)
-        task["destination"] = "hold" if not requested else "tray"
-    task["pan"] = requested * (abs(task["pan"]) or .72)
-    if original is None or requested != direction:
-        if original is not None:
-            task["original_command"] = original["command"]
-        item = f"the {task['color']} {task['object']}"
-        if requested:
-            side = "left" if requested < 0 else "right"
-            prep = "onto" if task["destination"] in ("plate", "target", "mat") else "into"
-            goal = f"the {task['destination_color']} {task['destination']}"
-            task["command"] = f"Pick up {item} and move it {prep} {goal} on the arm's {side}."
-        else:
-            task["command"] = f"Lift {item} and hold it above its starting spot."
-    result = dict(scene, task=task, skill="direct")
-    if requested != direction:
-        # Keep matched_description for provenance. Don't describe a right-hand
-        # target as the active layout once the prompt has moved it to the left.
-        result["description"] = task["command"]
-    return result, requested
+                    pan=0. if hold else .72,
+                    command=scene.get("commands", ("Pick up the red cube.",))[0])
+    return dict(scene, task=task, skill="direct")
 
 
 def simulation(task, seed, root=ROOT):

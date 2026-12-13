@@ -7,7 +7,9 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from weight_space_decoder.desktop_environments import build, find_scene, index_scenes, nearest_scene, simulation
+from weight_space_decoder.desktop_environments import (
+    build, find_scene, index_scenes, movement_scene, nearest_scene, simulation,
+)
 from weight_space_decoder.so101 import ASSETS, _scene
 from weight_space_decoder.synthetic_scene import SyntheticScene
 
@@ -42,7 +44,7 @@ class SavedSceneTests(unittest.TestCase):
 
             with patch("weight_space_decoder.study.embed", side_effect=encode):
                 index_scenes(rows, root)
-            saved = find_scene(torch.tensor([[8., .1]]), root)["task"]
+            saved = movement_scene(find_scene(torch.tensor([[8., .1]]), root))["task"]
             self.assertEqual(saved["scene_id"], "purple")
             starts = []
             for seed in (88, 89):
@@ -61,7 +63,7 @@ class SelectionTests(unittest.TestCase):
             "vectors": torch.tensor([[40., 40.], [1., 0.]]),
             "catalog": {"near": {"id": "near", "task": {"command": "original"}}},
         }
-        row = nearest_scene(torch.tensor([3., .1]), index)
+        row = movement_scene(nearest_scene(torch.tensor([3., .1]), index))
         self.assertEqual(row["id"], "near")
         self.assertEqual(row["matched_description"], "carry it")
         self.assertEqual(row["task"]["command"], "carry")

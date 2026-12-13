@@ -4,15 +4,25 @@ December 13, 2026
 
 ## Current demo
 
-Use [v0.2.0 for Mac](README.md#install-the-v020-alpha). [Watch the demo](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/Weight-Space-Decoder.mp4) or follow the [live walkthrough](DEMO.md#run-the-current-demo).
+[Install v0.3.0 Alpha](README.md#install-the-v030-alpha) and follow the [live walkthrough](DEMO.md#run-the-current-demo). The installer verifies the [generator checkpoint](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/generated-movement-v2) at `.runs/weightgen/generator.pt`.
 
-The app downloads [movement weights](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/movement-v0.2.0) at installation. Each request selects a scene, then exports the learned pickup and the chosen left, right or hold movement. The simulator reads the exported file directly. New runs need no SmolVLA base model. The [Mac guide](app/info.md) explains how to replay a download and find the measurements.
+The prompt supplies all the information the generator uses to write 25,576 values in 21 tensors. The app saves those weights before choosing the simulator layout. The generated model uses wrist images at steps 0 and 88 and six joint angles to control the arm. The 150 planned commands are followed by 300 steps at the last target. The [Mac guide](app/info.md) explains how to reopen a saved model and replay the original run.
 
-### What the experiments established
+### Simulation results
+
+Using the generated weights, the arm completed **139/144** trials on familiar training tasks with new starting positions and **106/120** trials across 24 separate diagnostic tasks. It completed **23/30** trials on six tasks held out from training. The same count held after extending the trials to 450 steps. The sample covers only five starts per test task. The arm missed the white target in all five green-block placements.
+
+Each trial used the correct simulator layout. The scores do not measure how often a free-form prompt selects the intended scene. [Training, comparisons and reproduction instructions](docs/movement-generation.md)
+
+## Earlier v0.2.0 demo
+
+The [archived v0.2.0 video](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/Weight-Space-Decoder.mp4) shows the earlier [movement model](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/movement-v0.2.0). It selected a scene and exported the pickup and a left, right or hold movement. The video predates the v0.3.0 generator.
+
+### What the earlier experiments established
 
 The [pickup and placement study](docs/grasp-training.md#learning-the-entire-pickup-and-placement) separated learning the motion from choosing the direction. On 30 fresh starts across six previously tested settings, the policy with generated SmolVLA weights alone completed 1. Adding the learned movements and using that policy to choose a direction completed 23. Taking the direction from the original arm command completed 30. All seven missed turns happened when the generated policy chose to hold instead.
 
-The release uses the request and matched scene to choose the direction. It adds a color filter for the wrist image and a later correction when placing objects. The earlier 30-start comparison did not evaluate these changes or the desktop text matcher. The experiments cover simulated tabletop tasks. Movement toward arbitrary targets and physical robot operation remain unverified.
+The v0.2.0 release used the request and matched scene to choose the direction. It added a color filter for the wrist image and a later correction when placing objects. The earlier 30-start comparison did not evaluate these changes or the desktop text matcher. The experiments cover simulated tabletop tasks. Movement toward arbitrary targets and physical robot operation remain unverified.
 
 [Paired measurements](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/tree/grasp-study/grasp/results) · [Generator training](docs/full-policy-training.md) · [Synthetic training and the 50-demo baseline](docs/synthetic-training.md)
 
@@ -60,7 +70,7 @@ On six public tasks, the first round reduced ten-step movement error by **10.25%
 
 ## Earlier SO-101 study
 
-The following record uses an earlier generator, launcher and package. Its 17 holds and 15 placements belong to that version. Use the [current demo](#current-demo) above for the hackathon.
+The following record uses an earlier generator, launcher and package. Its 17 holds and 15 placements belong to that version. See the [current demo](#current-demo) for v0.3.0.
 
 Give the generator a policy description and it writes a small set of weights for SmolVLA. With the two trained simulation descriptions, the same arm can hold a red cube above the table or move it into a tray. The robot gets the same instruction in both runs. Changing the generated weights changes what the arm does.
 

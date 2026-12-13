@@ -10,32 +10,47 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from weight_space_decoder import desktop
+from weight_space_decoder import desktop, generated_movement
 from weight_space_decoder.desktop import (
     generate,
     measured_trace,
     simulate,
 )
 from weight_space_decoder.desktop_scene import scene_for
-from weight_space_decoder.movement import CHECKPOINT
 from weight_space_decoder.so101 import ASSETS, GOAL, START, SO101Sim, demonstration
 from weight_space_decoder.synthetic_rollout import play
 from weight_space_decoder.synthetic_scene import SyntheticScene
 
 
 class DesktopTests(unittest.TestCase):
-    def test_scene_selection_reuses_the_prompt_vector_and_exports_one_movement(self):
-        text = torch.tensor([[0.1, 0.9]])
+    @staticmethod
+    def _weights():
+        # A predictable generated policy. The first pan needs clipping, and
+        # the second wrist view adds 0.1 radians to the remaining transfer.
+        flat = torch.zeros(generated_movement.flat_size(feedback=True))
+        weights = generated_movement.unpack(flat[None])
+        for name, value in weights.items():
+            if name.endswith("scale"):
+                value.fill_(1.)
+        weights["pickup.y_mean"][0, 0, 0] = 10.
+        weights["transfer.mean"].fill_(.2)
+        weights["feedback.weight"][0, -1] = .1
+        return flat
+
+    def test_only_the_prompt_conditions_the_saved_policy_even_if_the_scene_changes(self):
+        prompt = "A model that can hold green toys."
+        text = torch.zeros(1, 768)
+        text[0, 0] = 1.
+        weights = self._weights()
         task = dict(scene_for("Hold the green toy."), scene_id="toy-left")
         cases = [
-            ("Hold the green toy.", "direct", task, 0.92, 0, True),
-            ("Hold the green toy.", "direct", dict(task, scored=False), 1.0, 0, False),
-            ("Hold the green toy.", "direct", task, 0.919, 0, False),
-            ("Pick up the red cube and hold it.", "hold", None, 0.97, 0, True),
-            ("Put the red cube in the right tray.", "place", None, 1.0, 1, True),
-            ("Put the red cube in the left tray.", "place", None, 0.96, -1, True),
+            ("direct", task, 0.92, True),
+            ("direct", dict(task, scored=False), 1.0, False),
+            ("direct", task, 0.919, False),
+            ("hold", None, 0.97, True),
+            ("place", None, 1.0, True),
         ]
-        for prompt, skill, setting, score, direction, scored in cases:
+        for skill, setting, score, scored in cases:
             match = {
                 "id": f"sim-{skill}" if setting is None else setting["scene_id"],
                 "skill": skill,
@@ -45,41 +60,132 @@ class DesktopTests(unittest.TestCase):
                 "matched_description": "A model description.",
             }
             with (
-                self.subTest(prompt=prompt, similarity=score),
+                self.subTest(skill=skill, similarity=score),
                 TemporaryDirectory() as tmp,
-                patch("weight_space_decoder.study.embed", return_value=text) as encode,
-                patch("weight_space_decoder.desktop_environments.find_scene", return_value=match) as select,
-                patch("weight_space_decoder.movement.export_movement") as emit,
+                patch("weight_space_decoder.movement_text.embed_prompts", return_value=text) as encode,
+                patch("weight_space_decoder.movement_generator.load_generator") as load,
+                patch("weight_space_decoder.desktop_environments.find_scene") as select,
+                patch("weight_space_decoder.movement.export_movement") as old_export,
             ):
                 directory = Path(tmp)
                 (directory / "prompt.txt").write_text(prompt)
                 adapter = directory / "adapter.safetensors"
-                adapter.write_bytes(b"test")
+
+                def retrieve(vector):
+                    # The file must already be complete before the scene is known.
+                    self.assertTrue(torch.equal(generated_movement.load_policy(adapter), weights))
+                    return match
+
+                select.side_effect = retrieve
+                model = load.return_value
+                model.return_value = weights[None]
                 result = generate(directory)
-                encode.assert_called_once()
-                self.assertEqual(encode.call_args.args[0], [{"capability_description": prompt}])
-                self.assertEqual(encode.call_args.args[1].representation, "pooled")
+                encode.assert_called_once_with([prompt])
+                checkpoint = Path(".runs/weightgen/generator.pt")
+                load.assert_called_once_with(checkpoint)
+                model.assert_called_once_with(text)
                 select.assert_called_once_with(text)
-                emit.assert_called_once_with(CHECKPOINT, adapter, direction, late=bool(direction))
+                old_export.assert_not_called()
+                self.assertTrue(torch.equal(generated_movement.load_policy(adapter), weights))
+                self.assertEqual(result["checkpoint"], str(checkpoint))
                 self.assertEqual(result["description"], prompt)
                 self.assertEqual(result["scene_id"], match["id"])
-                if direction < 0:
-                    self.assertIn("left", result["scene_description"])
-                else:
-                    self.assertEqual(result["scene_description"], match["description"])
+                self.assertEqual(result["scene_description"], match["description"])
                 self.assertEqual(result["matched_description"], match["matched_description"])
                 self.assertEqual(result["similarity"], score)
                 self.assertEqual(result["scored"], scored)
-                self.assertEqual(result["model_kind"], "movement-v1")
-                self.assertEqual(result["direction"], direction)
-                self.assertEqual(result["late"], bool(direction))
+                self.assertEqual(result["model_kind"], "generated-movement-v2")
+                self.assertNotIn("direction", result)
+                self.assertNotIn("late", result)
                 self.assertEqual(result["skill"], "direct")
-                self.assertEqual(result["bytes"], 4)
+                self.assertEqual(result["bytes"], adapter.stat().st_size)
                 self.assertEqual(result["planned_steps"], 150)
                 self.assertEqual(result["simulation_steps"], 450)
-                self.assertEqual(np.sign(result["task"]["pan"]), direction)
+                self.assertEqual(result["task"]["destination"], "tray" if skill == "place" else "hold")
 
-    def test_new_run_reads_exported_weights_and_refines_only_after_88_commands(self):
+    def test_missing_or_incompatible_generator_does_not_fall_back_to_old_weights(self):
+        with (
+            TemporaryDirectory() as tmp,
+            patch("weight_space_decoder.movement_text.embed_prompts", return_value=torch.ones(1, 768)),
+            patch("weight_space_decoder.desktop_environments.find_scene") as select,
+            patch("weight_space_decoder.movement_generator.load_generator") as load,
+            patch("weight_space_decoder.movement.export_movement") as old_export,
+        ):
+            directory = Path(tmp)
+            (directory / "prompt.txt").write_text("Hold the red cube.")
+            load.side_effect = FileNotFoundError
+            with self.assertRaises(FileNotFoundError):
+                generate(directory)
+            load.side_effect = None
+            load.return_value.feedback = None
+            with self.assertRaisesRegex(ValueError, "feedback"):
+                generate(directory)
+            select.assert_not_called()
+            old_export.assert_not_called()
+            self.assertFalse((directory / "adapter.safetensors").exists())
+
+    def test_generated_policy_uses_both_wrist_views_for_holds_and_transfers(self):
+        for prompt in ("Hold the green toy.", "Put the red cube in the right tray."):
+            with (
+                self.subTest(prompt=prompt),
+                TemporaryDirectory() as tmp,
+                patch("weight_space_decoder.desktop_environments.simulation") as scene,
+                patch("weight_space_decoder.movement.load_movement") as old_load,
+                patch.object(desktop, "measured_trace") as replay,
+            ):
+                directory = Path(tmp)
+                metadata = dict(id="321", skill="direct", model_kind="generated-movement-v2",
+                                task=scene_for(prompt), scored=True)
+                (directory / "generate.json").write_text(json.dumps(metadata))
+                generated_movement.save_policy(self._weights(), directory / "adapter.safetensors")
+                sim = scene.return_value.__enter__.return_value
+                sim.state = np.zeros(6)
+                sim.object_xyz = np.zeros(3)
+                sim.metrics.return_value = {"success": True}
+                observed = []
+
+                def wrist_image():
+                    observed.append(sim.step.call_count)
+                    # Only the second image activates the policy's feedback weight.
+                    return np.full((256, 256, 3), 255 if sim.step.call_count == 88 else 0, dtype=np.uint8)
+
+                sim.wrist_image.side_effect = wrist_image
+                self.assertIs(simulate(directory), replay.return_value)
+                old_load.assert_not_called()
+                record = json.loads((directory / "targets.json").read_text())
+                self.assertEqual(record["model_kind"], metadata["model_kind"])
+                self.assertEqual(observed, [0, 88])
+                self.assertEqual(record["wrist_frames"], observed)
+                self.assertEqual(record["clipped_joint_values"], 1)
+                targets = np.array(record["targets_rad"])
+                self.assertEqual(targets.shape, (450, 6))
+                np.testing.assert_array_equal(targets, [call.args[0] for call in sim.step.call_args_list])
+                self.assertAlmostEqual(targets[0, 0], desktop.LIMITS[0][1])
+                np.testing.assert_allclose(targets[62:89], .2)
+                np.testing.assert_allclose(targets[100:, 0], .3)
+                np.testing.assert_allclose(targets[100:, 1:], .2)
+
+    def test_invalid_generated_policy_cannot_be_replayed_as_an_older_model(self):
+        with (
+            TemporaryDirectory() as tmp,
+            patch("weight_space_decoder.movement.load_movement") as old_load,
+            patch.object(desktop, "_legacy_record") as legacy,
+        ):
+            directory = Path(tmp)
+            metadata = dict(id="321", skill="direct", model_kind="generated-movement-v2",
+                            task=scene_for("Hold the green toy."), scored=True)
+            (directory / "generate.json").write_text(json.dumps(metadata))
+            adapter = directory / "adapter.safetensors"
+            generated_movement.save_policy(self._weights()[:generated_movement.flat_size()], adapter)
+            with self.assertRaisesRegex(ValueError, "wrist correction"):
+                simulate(directory)
+            adapter.write_bytes(b"invalid policy")
+            with self.assertRaisesRegex(ValueError, "Invalid generated movement"):
+                simulate(directory)
+            old_load.assert_not_called()
+            legacy.assert_not_called()
+
+    def test_movement_v1_replay_refines_only_after_88_commands_if_enabled(self):
         task = scene_for("Put the red cube in the right tray.")
         path = np.zeros((150, 6))
         path[:2, 0] = 10  # Verify the same clipping for prediction and replay.

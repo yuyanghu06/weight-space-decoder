@@ -1,6 +1,6 @@
 """Export and run self-contained SO-101 movement policies in the simulator.
 
-The installer downloads one bundle. A saved policy contains the trained pickup,
+The v0.2.0 installer downloaded one bundle. A saved policy contains the trained pickup,
 one transfer direction, and optionally the wrist correction for placements.
 Neither file requires a SmolVLA base model or a separate checkpoint at runtime.
 """

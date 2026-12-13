@@ -1,6 +1,8 @@
 # Tests
 
-The desktop movement tests check the downloaded bundle, export one movement at a time and replay it from the saved file. They also check which way the arm moves for hold, left and right requests across the scene catalog. The installer tests check file hashes and that a new checkout can prepare the scene list without the older generator. Run the simulation tests with MuJoCo and the pinned SO-101 meshes available.
+The [full movement generation tests](../docs/movement-generation.md) check data separation, task-specific tuning, gradients from the simulated commands to the text network, camera correction, reward signs, validation stopping and standalone export. The benchmarks measure physical outcomes in MuJoCo separately from these calculation checks.
+
+The desktop tests verify that policy generation finishes before scene selection, that each new policy uses both wrist views, and that older downloads still replay. The installer tests check the pinned generator and scene files. Run `node --test agentPrompt.test.ts` in `app/` for the three saved-model guides. The [native integration test](../app/src-tauri/src/info.md) compares actual generated pickup, transfer and correction tensors across requests for the same scene. Run the simulation tests with MuJoCo and the pinned SO-101 meshes available.
 
 Run `python -m unittest discover -s tests -v`. The tests cover canonicalization, the low-rank update loss, cached token generation, prompt masking and reproducible sampling. They also check the published rank-16 token shapes and verify a small checkpoint merge.
 

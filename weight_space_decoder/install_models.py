@@ -1,4 +1,4 @@
-"""Fetch the movement weights and scene lists needed by the Mac app."""
+"""Fetch the movement generator and scene lists needed by the Mac app."""
 
 from hashlib import file_digest
 from pathlib import Path
@@ -9,12 +9,12 @@ from huggingface_hub import hf_hub_download
 
 from .desktop_catalog import V3_MANIFEST_SHA
 from .desktop_environments import build, index_scenes
-from .movement import CHECKPOINT, validate_bundle
+from .movement_generator import CHECKPOINT, load_generator
 
 REPO = "yuyanghu06/weight-space-decoder"
-# Pin the released movement bundle separately from the original scene lists.
-MODEL_REVISION = "fbf5f34e0e86f9fbb5d7a85a7556cb8b1559c792"
-MODEL_SHA = "f69c70e098deaf5cc18c8f40623396d03f3c288b5137c77427272e99cf53e102"
+# Pin the released generator separately from the original scene lists.
+MODEL_REVISION = "8104597d4dd0379718a18039cec6c0fdab7a17a1"
+MODEL_SHA = "19bb4cefe37127fa612919b15a98a67c5e81dcbca1588965c3b2d19699439f83"
 DATA_REVISION = "b6fa749a8b257461cedeeca1cfef0d72910799dd"
 SCENES = (
     (
@@ -53,16 +53,21 @@ def fetch(kind, revision, name, destination, sha256):
     copyfile(source, destination)
 
 
+def validate_generator():
+    if load_generator(CHECKPOINT).feedback is None:
+        raise ValueError("The desktop movement generator requires feedback weights")
+
+
 def install():
-    fetch("model", MODEL_REVISION, "movement.safetensors", CHECKPOINT, MODEL_SHA)
-    validate_bundle(CHECKPOINT)
+    fetch("model", MODEL_REVISION, "generator.pt", CHECKPOINT, MODEL_SHA)
+    validate_generator()
     for entry in SCENES:
         fetch("dataset", DATA_REVISION, *entry)
     # The scene XML embeds mesh paths specific to this checkout. Indexing also
     # loads the pinned text encoder into the local Hugging Face cache.
     catalog = build()
     index_scenes(catalog)
-    print(f"Loaded the movement model and prepared {len(catalog)} local SO-101 layouts.")
+    print(f"Loaded the movement generator and prepared {len(catalog)} local SO-101 layouts.")
 
 
 if __name__ == "__main__":

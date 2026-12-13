@@ -1,21 +1,26 @@
 # Show the simulated arm
 
-[Watch the v0.2.0 demo](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/Weight-Space-Decoder.mp4) · [Install on an Apple Silicon Mac](README.md#install-the-v020-alpha) · [Download the model](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/movement-v0.2.0)
+[Install v0.3.0 Alpha on an Apple Silicon Mac](README.md#install-the-v030-alpha) · [Generator on Hugging Face](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/generated-movement-v2) · [Training and tests](docs/movement-generation.md)
 
 ## Run the current demo
 
 1. Open Weight Space Decoder. On first launch, press any key after the final question.
-2. Type **Pick up the red cube and hold it** and press Return. The app prepares a movement model and runs MuJoCo locally. Press Play to watch the recorded motion.
-3. Go back and try **Put the red cube in the right tray**. Watch the arm lift the cube, then check whether the cube settles in the tray. Click the preview to enlarge it. Escape returns to the preview.
-4. Choose **Download** and select a new `.safetensors` filename. The next page shows the path and a copyable guide for rerunning the saved weights in that scene.
+2. Enter **hold the red cube** and press Return. Press Play to watch the simulated arm. Click the picture to fill the window. Escape returns to the preview.
+3. Go back and enter **lift the red cube**. Both prompts use the same layout. The generator writes different weights for the pickup, follow-through and wrist correction.
+4. Try **Put the red cube in the right tray**. Watch whether the cube lands in the tray and stays there. The recording shows the actual attempt, including any miss.
+5. Choose **Download** and select a new `.safetensors` filename. The next screen shows the path and [instructions for rerunning the saved model](app/info.md#save-and-test-the-weights).
 
-The request selects a scene and a direction. The wrist camera and the arm’s six joint angles determine the pickup. The model then moves left, moves right or holds the object. For a placement, another wrist view helps correct the turn before release. The first five seconds contain the planned movement. The remaining ten keep the arm at its final target while physics continues.
+In v0.3.0 the prompt alone determines all 25,576 movement values. The app then selects a scene for the simulation. The model uses the initial wrist image and joint angles to plan five seconds of movement. It takes a second look after command 88. The simulator keeps the last target for ten more seconds so you can see if the object slips.
 
-The preview shows the result of this run, including any miss. Each file contains the learned weights for the selected movement. The app does not train a new skill when you type. The [training comparison](docs/grasp-training.md#fresh-starts-with-the-combined-system) used six task descriptions with similar target positions. It cannot predict the success rate of arbitrary prompts.
+The [simulation tests](docs/movement-generation.md#results-on-december-13-2026) recorded 139/144 completions on familiar tasks, 106/120 on diagnostic tasks and 23/30 on held-out test tasks. That last result covers only six tasks with five starts each. The tests supplied the correct scene directly. A live request can select the wrong scene.
+
+## Archived v0.2.0 video
+
+[Watch the three-minute v0.2.0 demo](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/Weight-Space-Decoder.mp4). This recording shows the earlier app selecting among three learned movements. It predates the v0.3.0 generator.
 
 ## Earlier v3 demonstration
 
-The rest of this page records the SmolVLA research demo behind v0.1.0. The scripts here require that study’s model cache, Python environments and local `.runs/` artifacts. The v0.2.0 installer prepares the movement model.
+The rest of this page records the SmolVLA research demo behind v0.1.0. The scripts here require that study’s model cache, Python environments and local `.runs/` artifacts.
 
 The original checkout contains the five-second comparison in `.runs/demo-show/hold-vs-place.mp4`, its final frame in `.runs/demo-show/hold-vs-place.png` and results from 40 runs in `.runs/hackathon/grid.json`.
 

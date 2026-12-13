@@ -1,39 +1,47 @@
 # Weight Space Decoder
 
-Describe a tabletop skill, watch a simulated SO-101 arm try it, then save the movement model that drove the arm. Everything runs on your Mac after setup. The app never connects to a physical robot.
+Describe a tabletop skill and the app writes a complete movement model for a simulated SO-101 arm. Watch the arm try the task, then save the exact weights that drove the preview. Everything runs locally after setup. The app never connects to a physical robot.
 
-[Watch the three-minute demo](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/Weight-Space-Decoder.mp4) · [Release](https://github.com/yuyanghu06/weight-space-decoder/releases/tag/v0.2.0) · [Movement weights](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/movement-v0.2.0) · [Simulation results](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder/tree/grasp-study/grasp/results)
+[v0.3.0 Alpha release](https://github.com/yuyanghu06/weight-space-decoder/releases/tag/v0.3.0) · [Generator on Hugging Face](https://huggingface.co/yuyanghu06/weight-space-decoder/tree/generated-movement-v2) · [Demo guide](DEMO.md) · [Training and tests](docs/movement-generation.md)
 
-## Install the v0.2.0 alpha
+## Install the v0.3.0 Alpha
 
 Use an Apple Silicon Mac with the Xcode command line tools, uv, Rust 1.92 or newer and a current Node.js LTS with npm. Run these commands in Terminal.
 
 ```sh
-git clone --branch v0.2.0 --depth 1 https://github.com/yuyanghu06/weight-space-decoder.git
+git clone --branch v0.3.0 --depth 1 https://github.com/yuyanghu06/weight-space-decoder.git
 cd weight-space-decoder
 ./install.sh
 open "app/src-tauri/target/release/bundle/macos/Weight Space Decoder.app"
 ```
 
-The first install needs internet access. The installer downloads and verifies `movement.safetensors` from Hugging Face. It also prepares the EmbeddingGemma 2 text model, arm meshes and [scene descriptions](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder), then builds and signs the app locally. Keep the project folder in place. The app reads its weights and Python environments there.
+The first install needs internet access. The installer downloads the generator from Hugging Face, verifies the file and saves it at `.runs/weightgen/generator.pt`. It also prepares the EmbeddingGemma 2 text model, arm meshes and [scene descriptions](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder), then builds the app locally. Keep the project folder in place. The app reads its weights and Python environments there.
 
 ## Try a skill
 
-Enter **“Pick up the red cube and hold it”** or **“Put the red cube in the right tray”** and press Return. Play the 15-second recording in the preview or click the picture to expand it. **Download** saves a `.safetensors` file where you choose and opens a guide for testing it again.
+Enter **“hold the red cube”** and press Return. Play the 15-second recording in the preview or click the picture to expand it. Go back and try **“lift the red cube”**. These prompts match the same scene and produce different weights for the pickup, follow-through and wrist correction.
 
-The app matches your wording to one of 273 scenes and chooses a movement for **left**, **right** or **hold**. The pickup model reads the wrist camera and six joint angles. A second model uses the pickup plan to finish the movement. For placements, another wrist image helps the arm adjust its turn. The saved file includes the pickup weights and the chosen movement. It runs without SmolVLA. Requests for the same direction can use identical weights, while the camera view changes what the arm does.
+The generator writes all 25,576 values from your words alone. Only then does the app pick the closest of 273 simulation layouts. The arm uses a wrist image and six joint angles to plan its movement. After 88 commands it takes another look to adjust the turn.
 
-The arm handles one movable object. The closest scene may differ from what you asked for, and the arm can miss the object or its destination. Check the preview before saving.
+**Download** saves the complete model in a `.safetensors` file and opens a [guide to replaying it](app/info.md). The saved weights run without the generator, text encoder or SmolVLA.
 
-[Demo guide](DEMO.md) · [Mac app and saved runs](app/info.md) · [Project handoff](HANDOFF.md)
+## What passed in simulation
 
-## What passed in the app
+| Tasks | Starting positions per task | Completed |
+| --- | ---: | ---: |
+| 144 familiar training tasks | 1 new start | 139/144 |
+| 24 separate diagnostic tasks | 5 | 106/120 |
+| 6 held-out test tasks | 5 | 23/30 |
 
-We tested one starting position in each of the 273 known layouts. The arm completed **243 of 260 scored attempts**. The other 13 layouts have no pass/fail rule. Each test ran for the full 15 seconds, including ten seconds at the final target to check whether the arm dropped the object.
+The test sample is small. The arm lifted the green block on all five attempts and missed the white target every time. Each trial used the correct layout directly. These scores leave out errors in the app’s scene search. The simulator handles one movable object at a time, and unfamiliar tasks can fail. [Results by task and comparison with mismatched prompts](docs/movement-generation.md#results-on-december-13-2026) · [Project handoff](HANDOFF.md)
 
-We selected the layouts directly. This check measures how well the arm moves once the scene is chosen. It leaves out how often the app picks the right scene for a new request. [Results for each layout](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/movement-layouts.json)
+**Wording matters.** On the same 260 scored app layouts, the generator completed 225 tasks with the catalog’s capability descriptions and 93 with detailed scene descriptions. Pickup stayed consistent, but placement suffered. These are known prompts, including training examples. [Paired results](docs/movement-generation.md#how-wording-affects-the-desktop-app)
 
-## Why the app uses movement models
+## Earlier v0.2.0 demo and results
+
+The [archived three-minute video](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/Weight-Space-Decoder.mp4) shows v0.2.0 selecting one of three trained movements. In that release, the arm completed 243 of 260 scored layouts with one start per layout. Another 13 layouts had no success test. That check used the same layout starts with an earlier controller and supplied the layouts directly. [v0.2.0 layout results](https://github.com/yuyanghu06/weight-space-decoder/releases/download/v0.2.0/movement-layouts.json)
+
+### How the earlier approach was chosen
 
 We compared three ways to control the arm from the same **30 simulated starts across six familiar task descriptions**. The destinations were at similar distances and angles.
 
@@ -43,7 +51,7 @@ We compared three ways to control the arm from the same **30 simulated starts ac
 | Learned movements with SmolVLA choosing the direction | 23/30 |
 | Learned movements with the direction read from the original arm command | 30/30 |
 
-The last method motivated v0.2.0. That earlier experiment used fixed command templates and ran before the foreground filter and final wrist correction. It did not test free-form requests or all 273 scenes. [Paired results and limitations](docs/grasp-training.md#fresh-starts-with-the-combined-system)
+The last method motivated v0.2.0. The experiment used fixed command templates and ran before the foreground filter and final wrist correction. It did not test free-form requests or all 273 scenes. [Paired results and limitations](docs/grasp-training.md#fresh-starts-with-the-combined-system)
 
 ## SmolVLA research
 

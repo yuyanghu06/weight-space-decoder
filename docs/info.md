@@ -1,5 +1,7 @@
 # Documentation
 
+[Full movement generation](movement-generation.md) covers training, exporting and checking the new simulation-only generator. It includes the results for held-out tasks and the path to each local model.
+
 `design.md` describes the exact inputs, model shapes, losses, training order and offline export. `templates/history-entry.md` is the template for milestone history entries.
 
 `pretraining.md` is the guide to the two-phase pretrainer, its task-description/weight-pair format, the three stages’ tensor shapes, and the offline sanity check.

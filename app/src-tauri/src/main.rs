@@ -83,7 +83,8 @@ struct Download {
     project: PathBuf,
     id: String,
     scene_id: String,
-    // Version 0.1 stored no movement fields. Preserve its saved LoRA guide.
+    // Original LoRA downloads predate modelKind. Only movement-v1 stored
+    // direction and late. New policies include their own camera correction.
     #[serde(skip_serializing_if = "Option::is_none")]
     model_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,7 +104,7 @@ fn previous_directory(data: &Path) -> Option<PathBuf> {
     directory.is_dir().then(|| directory.to_owned())
 }
 
-fn save_adapter(
+fn save_weights(
     run: &Path,
     id: &str,
     data: &Path,
@@ -173,7 +174,7 @@ async fn download(window: tauri::WebviewWindow, id: String) -> Result<Option<Dow
         dialog = dialog.set_directory(directory);
     }
     let selected = dialog.save_file().await.map(|file| file.path().to_owned());
-    save_adapter(&run, &id, &data, selected).map_err(|error| {
+    save_weights(&run, &id, &data, selected).map_err(|error| {
         if error.kind() == io::ErrorKind::AlreadyExists {
             "That file already exists. Choose a different name.".into()
         } else {
@@ -221,7 +222,7 @@ mod tests {
 
         for directory in [root.path(), folder.as_path()] {
             let path = directory.join("red cube.safetensors");
-            let saved = save_adapter(&run, "123", &data, Some(path.clone()))
+            let saved = save_weights(&run, "123", &data, Some(path.clone()))
                 .unwrap()
                 .unwrap();
             assert_eq!(fs::read(&path).unwrap(), [0, 255, 128, 17]);
@@ -242,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_movement_guide_preserves_direction_and_camera_mode() {
+    fn legacy_movement_guide_preserves_direction_and_camera_mode() {
         let root = tempfile::tempdir().unwrap();
         let run = root.path();
         let data = run.join("data");
@@ -253,7 +254,7 @@ mod tests {
         )
         .unwrap();
         let path = run.join("so101-movement-42.safetensors");
-        let saved = save_adapter(run, "42", &data, Some(path.clone()))
+        let saved = save_weights(run, "42", &data, Some(path.clone()))
             .unwrap()
             .unwrap();
         assert_eq!(read_download(&data), Some(saved));
@@ -267,26 +268,52 @@ mod tests {
     }
 
     #[test]
+    fn generated_policy_download_keeps_format_without_legacy_choices() {
+        let root = tempfile::tempdir().unwrap();
+        let run = root.path();
+        let data = run.join("data");
+        let path = run.join("so101-movement-43.safetensors");
+        fs::write(run.join("adapter.safetensors"), b"complete policy").unwrap();
+        fs::write(
+            run.join("generate.json"),
+            r#"{"scene_id":"sim-hold","model_kind":"generated-movement-v2","skill":"direct"}"#,
+        )
+        .unwrap();
+        let saved = save_weights(run, "43", &data, Some(path.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"complete policy");
+        assert_eq!(read_download(&data), Some(saved));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(run.join("download.json")).unwrap()).unwrap(),
+            serde_json::json!({
+                "path": path, "project": project(), "id": "43", "sceneId": "sim-hold",
+                "modelKind": "generated-movement-v2"
+            })
+        );
+    }
+
+    #[test]
     fn cancel_and_failed_saves_leave_prior_download_untouched() {
         let root = tempfile::tempdir().unwrap();
         let run = root.path();
         let data = run.join("data");
-        assert_eq!(save_adapter(run, "42", &data, None).unwrap(), None);
+        assert_eq!(save_weights(run, "42", &data, None).unwrap(), None);
         assert!(!data.exists() && !run.join("download.json").exists());
 
         fs::write(run.join("adapter.safetensors"), b"original").unwrap();
         fs::write(run.join("generate.json"), r#"{"scene_id":"sim-hold"}"#).unwrap();
         let first = run.join("first.safetensors");
-        let latest = save_adapter(run, "42", &data, Some(first.clone())).unwrap();
+        let latest = save_weights(run, "42", &data, Some(first.clone())).unwrap();
         fs::write(run.join("adapter.safetensors"), b"new").unwrap();
-        assert_eq!(save_adapter(run, "42", &data, None).unwrap(), None);
-        let conflict = save_adapter(run, "42", &data, Some(first.clone())).unwrap_err();
+        assert_eq!(save_weights(run, "42", &data, None).unwrap(), None);
+        let conflict = save_weights(run, "42", &data, Some(first.clone())).unwrap_err();
         assert_eq!(conflict.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&first).unwrap(), b"original");
 
         let missing = run.join("missing.safetensors");
         fs::remove_file(run.join("adapter.safetensors")).unwrap();
-        assert!(save_adapter(run, "42", &data, Some(missing.clone())).is_err());
+        assert!(save_weights(run, "42", &data, Some(missing.clone())).is_err());
         assert!(!missing.exists());
         assert_eq!(read_download(&data), latest);
         assert_eq!(
@@ -295,84 +322,101 @@ mod tests {
         );
     }
 
+    // Compare actual float32 weights, independent of metadata and tensor order.
+    fn policy_samples(file: &[u8]) -> [Vec<u8>; 3] {
+        let header_len = u64::from_le_bytes(file[..8].try_into().unwrap()) as usize;
+        let (header, values) = file[8..].split_at(header_len);
+        let tensors: Value = serde_json::from_slice(header).unwrap();
+        assert_eq!(values.len(), 25_576 * 4);
+        [
+            "pickup.linear.weight",
+            "transfer.coefficients",
+            "feedback.weight",
+        ]
+        .map(|name| {
+            let tensor = &tensors[name];
+            assert_eq!(tensor["dtype"], "F32");
+            let offsets = &tensor["data_offsets"];
+            let start = offsets[0].as_u64().unwrap() as usize;
+            let end = offsets[1].as_u64().unwrap() as usize;
+            values[start..end].to_vec()
+        })
+    }
+
+    fn roundtrip(prompt: &str, expect_score: bool) -> (String, [Vec<u8>; 3]) {
+        let model = generate(prompt.into()).unwrap();
+        let id = model["id"].as_str().unwrap();
+        let dir = run_directory(id).unwrap();
+        let scene = model["scene_id"].as_str().unwrap();
+        let similarity = model["similarity"].as_f64().unwrap();
+        assert_eq!(model["description"], prompt);
+        assert_eq!(model["model_kind"], "generated-movement-v2");
+        assert_eq!(model["skill"], "direct");
+        assert_eq!(model["checkpoint"], ".runs/weightgen/generator.pt");
+        assert!(model.get("direction").is_none());
+        assert!(model.get("late").is_none());
+        assert_eq!(model["planned_steps"], 150);
+        assert_eq!(model["simulation_steps"], 450);
+        assert_eq!(model["scored"], expect_score);
+        assert!(model["scene_description"].is_string());
+        assert!(model["matched_description"].is_string());
+        let saved = save_weights(
+            &dir,
+            id,
+            &dir,
+            Some(dir.join(format!("so101-movement-{id}.safetensors"))),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(saved.scene_id, scene);
+        assert_eq!(saved.model_kind.as_deref(), Some("generated-movement-v2"));
+        assert_eq!((saved.direction, saved.late), (None, None));
+        let file = fs::read(saved.path).unwrap();
+        assert_eq!(file, fs::read(dir.join("adapter.safetensors")).unwrap());
+
+        let trace = simulate(id.into()).unwrap();
+        let record: Value =
+            serde_json::from_slice(&fs::read(dir.join("targets.json")).unwrap()).unwrap();
+        assert_eq!(record["wrist_frames"], serde_json::json!([0, 88]));
+        let targets = record["targets_rad"].as_array().unwrap();
+        assert_eq!(targets.len(), 450);
+        assert!(targets[150..].iter().all(|step| step == &targets[149]));
+        assert_eq!(trace["frames"].as_array().unwrap().len(), 451);
+        assert_eq!(trace["fps"], 30);
+        assert_eq!(trace["success"].is_boolean(), expect_score);
+        if expect_score {
+            assert_eq!(trace["success"], record["metrics"]["success"]);
+        }
+        assert_eq!(trace["scene"]["object"], model["task"]["object"]);
+        assert_eq!(trace["scene"]["destination"], model["task"]["destination"]);
+        eprintln!(
+            "{} {scene} similarity {similarity}, lifted {} cm, clipped {}",
+            dir.display(),
+            trace["liftCm"],
+            trace["clipped"]
+        );
+        (scene.to_owned(), policy_samples(&file))
+    }
+
     #[test]
-    #[ignore = "requires the installed movement model, both Python environments and scene index"]
+    #[ignore = "requires the installed generator, both Python environments and scene index"]
     fn offline_model_roundtrip() {
-        for (prompt, expected_scene, expect_score, expected_direction) in [
-            (
-                "Pick up the red cube and hold it",
-                Some("sim-hold"),
-                true,
-                Some(0),
-            ),
-            (
-                "Put the red cube in the right tray",
-                Some("sim-place"),
-                true,
-                Some(1),
-            ),
-            ("sort fruits", Some("bananas-plate"), false, None),
-            ("Write a letter.", None, false, None),
-            (
-                "Hold the green toy.",
-                Some("synth-green-toy-hold-right-plain"),
-                true,
-                Some(0),
-            ),
-            ("hold", Some("sim-hold"), false, Some(0)),
+        // Sharing a simulation layout should never force two prompts to share a policy.
+        let (scene, first) = roundtrip("hold the red cube", true);
+        let (other_scene, second) = roundtrip("lift the red cube", true);
+        assert_eq!(scene, other_scene);
+        for (a, b) in first.iter().zip(second.iter()) {
+            assert!(a != b, "Two prompts produced identical weights in {scene}");
+        }
+
+        for (prompt, expect_score) in [
+            ("Put the red cube in the right tray", true),
+            ("sort fruits", false),
+            ("Write a letter.", false),
+            ("Hold the green toy.", true),
+            ("hold", false),
         ] {
-            let model = generate(prompt.into()).unwrap();
-            let id = model["id"].as_str().unwrap();
-            let dir = run_directory(id).unwrap();
-            let scene = model["scene_id"].as_str().unwrap();
-            let similarity = model["similarity"].as_f64().unwrap();
-            assert_eq!(model["description"], prompt);
-            assert_eq!(model["model_kind"], "movement-v1");
-            assert_eq!(model["planned_steps"], 150);
-            assert_eq!(model["simulation_steps"], 450);
-            assert!(model["late"].is_boolean());
-            if let Some(direction) = expected_direction {
-                assert_eq!(model["direction"], direction);
-            }
-            assert_eq!(model["scored"], expect_score);
-            assert!(model["scene_description"].is_string());
-            assert!(model["matched_description"].is_string());
-            if let Some(expected) = expected_scene {
-                assert_eq!(scene, expected);
-            }
-            let saved = save_adapter(
-                &dir,
-                id,
-                &dir,
-                Some(dir.join(format!("so101-movement-{id}.safetensors"))),
-            )
-            .unwrap()
-            .unwrap();
-            assert_eq!(saved.scene_id, scene);
-            assert_eq!(saved.model_kind.as_deref(), Some("movement-v1"));
-            assert_eq!(saved.direction, model["direction"].as_i64());
-            assert_eq!(saved.late, model["late"].as_bool());
-            assert_eq!(
-                fs::read(saved.path).unwrap(),
-                fs::read(dir.join("adapter.safetensors")).unwrap()
-            );
-            let trace = simulate(id.into()).unwrap();
-            assert_eq!(trace["frames"].as_array().unwrap().len(), 451);
-            assert_eq!(trace["fps"], 30);
-            assert_eq!(trace["success"].is_boolean(), model["scored"]);
-            if expect_score && matches!(scene, "sim-hold" | "sim-place") {
-                assert_eq!(trace["success"], true);
-            }
-            if model["skill"] == "direct" {
-                assert_eq!(trace["scene"]["object"], model["task"]["object"]);
-                assert_eq!(trace["scene"]["destination"], model["task"]["destination"]);
-            }
-            eprintln!(
-                "{} {scene} similarity {similarity}, lifted {} cm, clipped {}",
-                dir.display(),
-                trace["liftCm"],
-                trace["clipped"]
-            );
+            roundtrip(prompt, expect_score);
         }
     }
 }

@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import redirect_stdout
+from functools import partial
 from importlib.util import find_spec
 import json
 import os
@@ -15,6 +16,7 @@ from .so101 import JOINTS, LIMITS, START, SO101Sim
 from .synthetic_scene import FPS, FRAMES
 
 MOVEMENT = "movement-v1"
+GENERATED = "generated-movement-v2"
 PROFILE = Path("examples/simulation-profile.json")
 DESKTOP_ROOT = Path(".runs/desktop")
 DESKTOP_FRAMES = 3 * FRAMES
@@ -25,25 +27,30 @@ SCORE_SIMILARITY = 0.92
 
 
 def generate(directory):
+    import torch
+
     from .desktop_environments import find_scene, movement_scene
-    from .movement import CHECKPOINT, export_movement
-    from .study import embed
-    from .text import TextConfig
+    from .generated_movement import save_policy
+    from .movement_generator import CHECKPOINT, load_generator
+    from .movement_text import embed_prompts
 
     prompt = (directory / "prompt.txt").read_text().strip()
-    text = embed([{"capability_description": prompt}], TextConfig(representation="pooled"))
-    scene, direction = movement_scene(find_scene(text), prompt)
+    text = embed_prompts([prompt])
+    adapter = directory / "adapter.safetensors"
+    model = load_generator(CHECKPOINT)
+    if model.feedback is None:
+        raise ValueError("The desktop movement generator requires feedback weights")
+    with torch.inference_mode():
+        save_policy(model(text)[0], adapter)
+
+    # Only the simulator needs a layout. The policy is complete before retrieval.
+    scene = movement_scene(find_scene(text))
     task = scene["task"]
     similarity = scene["similarity"]
-    adapter = directory / "adapter.safetensors"
-    late = direction != 0
-    export_movement(CHECKPOINT, adapter, direction, late=late)
     return {
         "id": directory.name,
-        "model_kind": MOVEMENT,
+        "model_kind": GENERATED,
         "skill": scene["skill"],
-        "direction": direction,
-        "late": late,
         "planned_steps": FRAMES,
         "simulation_steps": DESKTOP_FRAMES,
         "bytes": adapter.stat().st_size,
@@ -141,30 +148,44 @@ def measured_trace(record, skill):
 
 
 def _movement_record(generated, adapter):
-    """Predict once from the initial wrist view and optionally refine the turn after lifting."""
+    """Run the saved weights, including their own wrist correction after lifting."""
+    from . import generated_movement
     from .desktop_environments import simulation
-    from .movement import OBSERVE, load_movement
+    from .grasp_aim import OBSERVE
 
-    controller = load_movement(adapter)
-    if controller.direction != generated["direction"] or controller.late != generated["late"]:
-        raise ValueError("Movement weights do not match the selected task.")
+    if generated["model_kind"] == GENERATED:
+        weights = generated_movement.load_policy(adapter)
+        if weights.numel() != generated_movement.flat_size(True):
+            raise ValueError("Expected a generated movement with wrist correction.")
+        plan = partial(generated_movement.plan, weights)
+        adjust = partial(generated_movement.adjust, weights)
+    else:
+        # Only previously saved v0.2.0 runs have a direction-specific controller.
+        from .movement import load_movement
+
+        controller = load_movement(adapter)
+        if controller.direction != generated["direction"] or controller.late != generated["late"]:
+            raise ValueError("Movement weights do not match the selected task.")
+        plan = controller.plan
+        adjust = controller.adjust if controller.late else None
+
     seed = 9_000_000 + int(generated["id"]) % 2**32
     task = generated["task"]
     low, high = np.array(LIMITS).T
     with simulation(task, seed) as sim:
         initial = sim.state
-        raw = controller.plan(initial, sim.wrist_image())
+        raw = plan(initial, sim.wrist_image())
         path = np.clip(raw, low, high)
         clipped = path != raw
         record = {
-            "model_kind": MOVEMENT, "seed": seed, "task": task, "command": task["command"],
+            "model_kind": generated["model_kind"], "seed": seed, "task": task, "command": task["command"],
             "joint_names": JOINTS, "fps": FPS, "initial_rad": initial.tolist(),
             "wrist_frames": [0], "planned_steps": FRAMES,
             "targets_rad": [], "states_rad": [], "object_xyz": [],
         }
         for frame in range(DESKTOP_FRAMES):
-            if controller.late and frame == OBSERVE:
-                raw = controller.adjust(path, sim.state, sim.wrist_image())
+            if adjust is not None and frame == OBSERVE:
+                raw = adjust(path, sim.state, sim.wrist_image())
                 path = np.clip(raw, low, high)
                 clipped[frame:] |= path[frame:] != raw[frame:]
                 record["wrist_frames"].append(frame)
@@ -209,7 +230,7 @@ def _legacy_record(generated, adapter):
 def simulate(directory):
     generated = json.loads((directory / "generate.json").read_text())
     adapter = directory / "adapter.safetensors"
-    if generated.get("model_kind") == MOVEMENT:
+    if generated.get("model_kind") in (GENERATED, MOVEMENT):
         record = _movement_record(generated, adapter)
     elif "model_kind" not in generated:
         record = _legacy_record(generated, adapter)

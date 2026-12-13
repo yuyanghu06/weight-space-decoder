@@ -1,12 +1,18 @@
 # Python source
 
+## Generate complete movement weights
+
+[Training and results](../docs/movement-generation.md) covers the generator used by the v0.3.0 app. For inference, movement_generator.py turns the text into a complete policy. generated_movement.py reads that file and predicts both parts of the movement and the second wrist correction.
+
+movement_data.py, movement_text.py and movement_phrasing.py prepare training inputs. movement_specialists.py fits individual policies. movement_train.py trains the generator on weights and on the resulting joint actions. movement_feedback_data.py and movement_feedback.py add the correction layer. movement_reward.py learns from paired runs, movement_trials.py executes the physics and movement_benchmark.py compares policies on identical starts.
+
 ## Mac app
 
-[install_models.py](install_models.py) downloads and verifies the movement weights and scene lists for [the Mac app](../app/info.md). The single `.runs/movement/movement.safetensors` file contains the pickup, left, right, hold and wrist correction weights.
+[install_models.py](install_models.py) downloads and verifies the movement weights and scene lists for [the Mac app](../app/info.md). The app uses `.runs/weightgen/generator.pt` to generate a complete policy from one sentence embedding.
 
-`desktop_catalog.py` lists 33 original settings and 240 from the expanded study. `desktop_original.py` and `desktop_expanded.py` describe the surface, object, destination and intended action. [desktop_environments.py](desktop_environments.py) builds the layouts in `.runs/desktop-scenes/` and ranks descriptions and shorter examples by cosine similarity to the request. An explicit request to hold or place on a particular side can override the matched direction. `desktop_props.py` adds scenery. Each preview has one movable object. `desktop_scene.py` contains the earlier parser used in tests.
+`desktop_catalog.py` lists 33 original settings and 240 from the expanded study. `desktop_original.py` and `desktop_expanded.py` describe the surface, object, destination and intended action. [desktop_environments.py](desktop_environments.py) builds the layouts in `.runs/desktop-scenes/` and ranks descriptions and shorter examples by cosine similarity to the request. Only the simulation reads the matched layout. `desktop_props.py` adds scenery. Each preview has one movable object. `desktop_scene.py` contains the earlier parser used in tests.
 
-[movement.py](movement.py) validates the weights and exports just the selected movement with the pickup and, for placements, wrist correction. It filters low-saturation pixels in the initial wrist view, reads the six joint angles, and predicts 62 pickup commands and 88 to finish. After 88 commands in total, placements use a second wrist view and measured angles to adjust the shoulder turn.
+[generated_movement.py](generated_movement.py) runs all 21 tensors saved for the request. Six joint angles and the first wrist image guide the 150 commands. A second view after command 88 refines the shoulder turn. [movement.py](movement.py) still supports the older v0.2.0 file format.
 
 [desktop.py](desktop.py) runs the exported model in MuJoCo. It keeps the last target for 300 more steps and records the measured arm and object positions. The `check-saved` command verifies a download against the original run and repeats that simulation in a fresh folder. Older v3 LoRAs use a separate SmolVLA replay path.
 
