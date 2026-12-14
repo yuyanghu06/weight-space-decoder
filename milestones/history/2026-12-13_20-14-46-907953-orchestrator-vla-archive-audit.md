@@ -1,0 +1,10 @@
+# Counted prior policy settings and checked the current trials
+
+- Local timestamp / acting role / milestone: 2026-12-13T20:14:46.907953-05:00 / orchestrator / generated VLA
+- Requested scope: Create a complete neural policy from a capability description. The policy reads the current scene and wrist images, system prompt and instruction at every active turn and predicts six joint targets.
+- Starting repository state: Keep monitoring the new layouts and training logs, compare the motion loss on the same starts and check the remaining models. Use only simulation-screened files for generator fitting.
+- Work performed / changed files: Inspected both original training archives, the previous generator report and the running individual fits. The 16 broad behavior categories came from the proposed first experiment in the handoff. They do not describe the number of distinct weights used previously.
+- Decisions: Keep the 100M diffusion planner and autoregressive layer decoder, with one shared frozen TinyCLIP for images and language. Train each stage to a validation plateau. Require real simulation checks before advancing. Keep beta files and deployment unchanged.
+- Checks and evidence: The earlier 144 settings covered six families. Another 448 covered seven families with 64 settings each. Each had 50 demonstrations. Two consecutive segments for each of 64 sorting settings explain the 656 movement segments in 592 policies. The earlier evaluation gave the directly fitted set 895 successes on 896 new starts for the seven added families. It did not test switching behaviors with one file.
+- Resulting state / acceptance: Eight initial broad fits have finished and each scored 0/5 before retries. Hold reached 4/5 after corrections and 7/10 on independent checks. Ball reached 3/5. Training and replay continue. No old controller qualifies as a VLA. No generator or hill climb results yet.
+- Remaining work and handoff: Verify the original seeds, movement labels and camera reconstruction for the 592 settings. Continue testing the broad models, identify why they fail and determine the additional coverage needed for the new training set.

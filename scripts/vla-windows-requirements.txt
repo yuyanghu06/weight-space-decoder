@@ -1,0 +1,13 @@
+# CPython 3.12 for Windows x64. Pin the official CUDA 13.2 build separately
+# from the PyPI packages so pip cannot select the CPU build of PyTorch.
+torch @ https://download-r2.pytorch.org/whl/cu132/torch-2.15.0%2Bcu132-cp312-cp312-win_amd64.whl#sha256=14424b1514fc10a8a2352710234869c9af86a9223b582c3767b7512ec038f979
+numpy==2.5.5
+mujoco==3.17.0
+glfw==2.11.1
+PyOpenGL==3.1.10
+transformers==5.23.0
+tokenizers==0.23.3
+safetensors==0.8.0
+huggingface-hub==2.7.0
+filelock==4.5.1
+setuptools==84.2.1

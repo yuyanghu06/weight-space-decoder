@@ -1,0 +1,10 @@
+# Confirm the drawer policy and separate related training instructions
+
+- Local timestamp / acting role / milestone: 2026-12-13T21:57:42.096551-05:00 / orchestrator / generated VLA
+- Requested scope: Create a complete neural policy from a capability description. The policy reads the current scene and wrist images, system prompt and instruction at every active turn and predicts six joint targets.
+- Starting repository state: Check the additional drawer starts and other fits. Continue correction and expansion, including the identical-table instruction study. Defer the generator and hill climbing until physical screening and individual training finish.
+- Work performed / changed files: Rechecked the drawer policy on ten new starts and verified the file hash throughout. Added the extra groups option in vla_train with a test and documented example. Started further training of the box model on paired goals and corrected pickups. Queued an archived bowl fit and related pickup practice for the broad bowl task.
+- Decisions: Keep the 100M diffusion planner and autoregressive layer decoder, with one shared frozen TinyCLIP for images and language. Train each stage to a validation plateau. Require real simulation checks before advancing. Keep beta files and deployment unchanged.
+- Checks and evidence: The drawer policy opened 7 of 10 additional drawers with one unchanged file. All 12 trainer tests and the focused lint check passed. The new practice option uses the related commands for training only and keeps validation specific to the requested behavior.
+- Resulting state / acceptance: Four broad policies passed the first screen. The additional ten-start counts are 7 for hold, 7 for box, 5 for ball and 7 for drawer. Two specialists passed, six missed both screens and the ninth is being evaluated. No generated-policy trial has run.
+- Remaining work and handoff: Compare stronger penalties on changes of joint movement, the physical box goal test and the additional bowl demonstrations. Continue individual training and keep the stage order.

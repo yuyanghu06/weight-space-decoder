@@ -1,0 +1,10 @@
+# Train the first policy and inspect live failures
+
+- Local timestamp / acting role / milestone: 2026-12-13T19:52:18.151645-05:00 / orchestrator / generated VLA
+- Requested scope: Create a complete neural policy from a capability description. The policy reads the current scene and wrist images, system prompt and instruction at every active turn and predicts six joint targets.
+- Starting repository state: Fit the first per-turn policy on contiguous sequences and measure performance on separate layouts. Continue collecting the other behaviors, including opposite instructions on identical tables.
+- Work performed / changed files: Integrated vla_policy, vla_train, vla_runtime, vla_validate, the generator and hill-climbing modules, paired order examples and frozen TinyCLIP. Updated the source and test guides and [training instructions](../docs/vla-training.md). Started the 16-behavior training queue and a separate hold recovery experiment.
+- Decisions: Keep the 100M diffusion planner and autoregressive layer decoder, with one shared frozen TinyCLIP for images and language. Train each stage to a validation plateau. Require real simulation checks before advancing. Keep beta files and deployment unchanged.
+- Checks and evidence: An independent run passed 48 VLA tests. All 672 descriptions had unique token sequences. Warm-start checks found 100,454,310 trainable generator parameters and 65,838 generated weights. With 32 demonstrations and eight validation sequences the first hold fit stopped after 142 epochs. Epoch 127 gave a mean absolute validation error of 0.02438 radians. The unchanged bc1ed589… policy failed all five fresh simulations with mean reward −1.
+- Resulting state / acceptance: Stage 1 remains active. A four-scene diagnostic found that changing visible arm position had much more effect than moving the object. The original hold model did not qualify. Generator tests use fixtures and untrained exports only.
+- Remaining work and handoff: Check whether training on paired disturbed approaches improves actual grasps. Continue individual fits and simulations. Keep the generator and hill climbing pending until all policies pass.

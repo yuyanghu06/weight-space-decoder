@@ -1,0 +1,10 @@
+# Check the new dial policy on ten additional layouts
+
+- Local timestamp / acting role / milestone: 2026-12-14T12:55:35.123557-05:00 / orchestrator / generated VLA
+- Requested scope: Create a complete neural policy from a capability description. The policy reads the current scene and wrist images, system prompt and instruction at every active turn and predicts six joint targets.
+- Starting repository state: Finish preparing rotation recordings and train that policy to a plateau. Continue the specialist fits and separate checks. The generator needs all 16 broad passes and 592 specialist outcomes.
+- Work performed / changed files: Updated milestones/generated-vla/results.md and checked the new dial file against the saved trials, including its final angle on each miss.
+- Decisions: Keep the 100M diffusion planner and autoregressive layer decoder, with one shared frozen TinyCLIP for images and language. Train each stage to a validation plateau. Require real simulation checks before advancing. Keep beta files and deployment unchanged.
+- Checks and evidence: The continued dial fit scored 2/5. The fresh fit passed 4/5 after 122 epochs and scored only 4/10 on additional layouts. All 15 starts were distinct and the weight hash was unchanged. The six additional misses ranged from 4.9 to 50.5 degrees. Independent counts agreed. No stalled jobs or recent tracebacks observed. git diff --check passed.
+- Resulting state / acceptance: At 12:55 PM ET 12 of 16 broad policies passed the initial screen and completed 91/120 additional trials. Six more specialists passed. Of 592 total, 128 passed, 88 fell short after three attempts and 376 were unfinished. The 126 specialists with completed follow-up batches scored 1,051/1,260. Two were waiting on follow-up results. The generator is waiting for stage one.
+- Remaining work and handoff: Finish recording and fitting tool use, then the three sorting tasks. Keep dial reliability visible alongside its qualifying first score. Continue specialist training and separate validation.

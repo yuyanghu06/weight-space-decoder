@@ -7,7 +7,6 @@ from itertools import count
 import json
 import math
 from pathlib import Path
-import resource
 from shutil import copyfile
 import sys
 
@@ -303,6 +302,9 @@ def network_from_checkpoint(saved, device):
 def peak_memory(device):
     if device.type == "cuda":
         return torch.cuda.max_memory_allocated(device)
+    # Windows has no resource module. VLA imports and CUDA never need it.
+    import resource
+
     # Linux reports peak resident memory in KiB. macOS reports bytes.
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
 

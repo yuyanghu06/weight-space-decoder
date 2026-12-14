@@ -2,6 +2,10 @@
 
 December 13, 2026
 
+**On Windows, start with the [Windows VLA handoff](docs/windows-vla-handoff.md).**
+
+**Resuming model training?** Start with the [current VLA training guide](docs/vla-training.md) and [live milestone](milestones/milestone.md). The [prior handoff](docs/vla-training-handoff.md) preserves the original data and all 16 simulation settings. The demo below runs the earlier controller.
+
 ## Current demo
 
 [Install the beta](README.md#install-the-beta). Follow the [walkthrough](DEMO.md#run-the-current-demo) and check the [measured results](docs/general-beta.md). Only box sorting uses the overhead camera. Other policies read tracked positions and dimensions directly in MuJoCo.

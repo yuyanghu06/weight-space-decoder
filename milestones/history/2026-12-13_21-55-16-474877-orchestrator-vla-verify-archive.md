@@ -1,0 +1,10 @@
+# Separate failed specialists from unfinished training
+
+- Local timestamp / acting role / milestone: 2026-12-13T21:55:16.474877-05:00 / orchestrator / generated VLA
+- Requested scope: Create a complete neural policy from a capability description. The policy reads the current scene and wrist images, system prompt and instruction at every active turn and predicts six joint targets.
+- Starting repository state: Monitor the remaining archived settings, broad corrections, 64-layout expansions and the larger drawer experiment. Use independent physical checks for new qualifying files. Train the generator and then hill climb only after individual training.
+- Work performed / changed files: Updated the specialist evidence checks, generator training, worker locks, tests and training guide. Increased the weight on consecutive movement errors to 64 for five broad fits. Continued the full drawer collection separately.
+- Decisions: Keep the 100M diffusion planner and autoregressive layer decoder, with one shared frozen TinyCLIP for images and language. Train each stage to a validation plateau. Require real simulation checks before advancing. Keep beta files and deployment unchanged.
+- Checks and evidence: 103 VLA tests passed. Ruff and git diff --check passed. Verified the hashes and reports of two accepted specialists and six settings with two failed attempts. The converged drawer fit scored 4 of 5 in simulation, up from 2 of 5 on the same demonstrations with a weight of 8.
+- Resulting state / acceptance: Four broad policies and two specialists have passed their first physical screen. Hold, box and ball reached 7, 7 and 5 successes on the additional ten tables. Drawer is undergoing the same check. These are individual training results. The generator has not been trained.
+- Remaining work and handoff: Check the additional drawer starts and other fits. Continue correction and expansion, including the identical-table instruction study. Defer the generator and hill climbing until physical screening and individual training finish.

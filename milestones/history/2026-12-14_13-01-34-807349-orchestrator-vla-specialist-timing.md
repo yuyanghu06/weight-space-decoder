@@ -1,0 +1,10 @@
+# Measure how long each specialist training step takes
+
+- Local timestamp / acting role / milestone: 2026-12-14T13:01:34.807349-05:00 / orchestrator / generated VLA
+- Requested scope: Create a complete neural policy from a capability description. The policy reads the current scene and wrist images, system prompt and instruction at every active turn and predicts six joint targets.
+- Starting repository state: Finish recording and fitting tool use, then the three sorting tasks. Keep dial reliability visible alongside its qualifying first score. Continue specialist training and separate validation.
+- Work performed / changed files: Checked the M4 workers and estimated preparation, training and evaluation time from lock, epoch log, fit and simulation file timestamps. Checked how accelerator selection works in the training, capture and runtime code. No migration, hardware or training settings changed.
+- Decisions: Keep the 100M diffusion planner and autoregressive layer decoder, with one shared frozen TinyCLIP for images and language. Train each stage to a validation plateau. Require real simulation checks before advancing. Keep beta files and deployment unchanged.
+- Checks and evidence: For 61 settings started between 9 AM and 1 PM ET, 140 fits including retries averaged 303 seconds of preparation per setting, 96 seconds fitting and 70 seconds checking. This excludes the separate ten-start follow-up. An independent sample of 50 settings showed the same pattern. Camera encoding selects Apple acceleration or CPU. Specialist fitting used CPU. No RTX measurements exist.
+- Resulting state / acceptance: At 1:01 PM ET stage one had 12/16 passing broad files and 129 passing specialists. Another 89 fell below threshold and 374 were unfinished. Tool recordings and two specialist workers remained active. Rotation still needs improvement on new layouts.
+- Remaining work and handoff: Continue the local run and the scheduled checks. If a second machine is approved, benchmark comparable end-to-end runs and give each computer distinct unfinished settings.

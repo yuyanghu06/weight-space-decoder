@@ -1,5 +1,13 @@
 # Documentation
 
+[Windows VLA handoff](windows-vla-handoff.md) covers the private snapshot, native CUDA setup, machine assignments and returning simulation evidence.
+
+[Per-turn VLA training](vla-training.md) supersedes the older handoff's encoder and training commands. It describes how a prompt becomes a neural network, what the network sees and how the runs are scored.
+
+[Generated VLA training handoff](vla-training-handoff.md) records the paused work, the camera and movement datasets, all 16 environments, and how to test each change to the generator.
+
+[Testing the released beta outside its training ranges](beta-extrapolation.md) compares the same 16 generated files on matched layouts and breaks down failures by the change that was tested.
+
 [General behavior beta](general-beta.md) covers the three-at-a-time training runs, regression checks and what each simulation input provides.
 
 [Fixed prompt validation](fixed-prompt-validation.md) compares one file across fresh layouts, including shared tests of six box checkpoints.

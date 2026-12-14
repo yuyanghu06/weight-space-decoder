@@ -20,6 +20,7 @@ from .synthetic_scene import FPS, FRAMES
 MOVEMENT = "movement-v1"
 GENERATED = "generated-movement-v2"
 RESEARCH = "generated-movement-103m"
+VLA = "generated-vla-v1"
 PROFILE = Path("examples/simulation-profile.json")
 DESKTOP_ROOT = Path(".runs/desktop")
 DESKTOP_FRAMES = 3 * FRAMES
@@ -106,10 +107,28 @@ def _generate_release(prompt, adapter):
     return metadata, movement_scene(find_scene(text))
 
 
+def _generate_vla(prompt, adapter):
+    from . import vla_generator, vla_policy
+    from .desktop_research_scenes import select_scene
+
+    checkpoint = Path(".runs/vla/climb/best.pt")
+    if not checkpoint.is_file():
+        raise FileNotFoundError(f"No trained development VLA generator at {checkpoint}")
+    writer = vla_generator.load(checkpoint)
+    weights, = vla_generator.generate(writer, [prompt])
+    vla_policy.save(weights, adapter)
+    # The desktop's scene search sees the prompt only after the file is complete.
+    metadata = dict(model_kind=VLA, checkpoint=str(checkpoint),
+                    system=os.environ.get("WSD_VLA_SYSTEM", vla_policy.DEFAULT_SYSTEM),
+                    instruction=os.environ.get("WSD_VLA_INSTRUCTION", prompt))
+    return metadata, select_scene(prompt)
+
+
 def generate(directory):
     prompt = (directory / "prompt.txt").read_text().strip()
     adapter = directory / "adapter.safetensors"
-    writer = {"beta": _generate_beta, "103m": _generate_103m}.get(os.environ.get("WSD_GENERATOR"), _generate_release)
+    writers = {"beta": _generate_beta, "103m": _generate_103m, "vla": _generate_vla}
+    writer = writers.get(os.environ.get("WSD_GENERATOR"), _generate_release)
     metadata, scene = writer(prompt, adapter)
     task = scene["task"]
     if task.get("behavior") == "sort_boxes":
@@ -118,11 +137,16 @@ def generate(directory):
         task = {**task, **layout("demo", int(directory.name), demo=scene.get("demo"))}
         scene = dict(scene, id=task["id"])
     similarity = scene["similarity"]
+    steps = None if metadata["model_kind"] == SORTING else DESKTOP_FRAMES
+    if metadata["model_kind"] == VLA:
+        if task.get("behavior") == "sort_boxes":
+            steps = len(task["items"]) * FRAMES + FPS
+        metadata["planned_steps"] = (len(task.get("colors", ())) or len(task.get("items", ())) or 1) * FRAMES
     return {
         "id": directory.name,
         **metadata,
         "skill": scene["skill"],
-        "simulation_steps": None if metadata["model_kind"] == SORTING else DESKTOP_FRAMES,
+        "simulation_steps": steps,
         "bytes": adapter.stat().st_size,
         "description": prompt,
         "scene_id": scene["id"],
@@ -195,12 +219,38 @@ def scene_parts(sim, skill):
     return dict(labels, parts=parts)
 
 
+def _vla_scene(task, seed):
+    from . import general_layouts, vla_boxes
+
+    if task.get("behavior") == "sort_boxes":
+        return vla_boxes.simulation(task, seed)
+    return general_layouts.scene(task, seed)
+
+
+def _vla_record(generated, adapter):
+    from . import vla_policy, vla_runtime
+    from .general_layouts import _ORIGINAL
+
+    task = generated["task"]
+    seed = task["seed"] if task.get("behavior") == "sort_boxes" else 9_000_000 + int(generated["id"]) % 2**32
+    if not task.get("behavior"):
+        group = next(g for g, label in _ORIGINAL.items() if label == task["group"])
+        task = dict(task, family=group)
+    with _vla_scene(task, seed) as sim:
+        record = dict(model_kind=VLA, seed=seed, task=task, command=task["command"],
+                      joint_names=JOINTS, fps=sim.fps, initial_rad=sim.state.tolist())
+        vla_runtime.rollout(sim, vla_policy.load(adapter), generated["instruction"],
+                            generated["system"], record)
+    return record
+
+
 def measured_trace(record, skill):
     """Replay the predicted targets, reading body poses after physics and contacts."""
     from .desktop_environments import simulation
 
+    make_scene = _vla_scene if record.get("model_kind") == VLA else simulation
     scene = (
-        simulation(record["task"], record["seed"])
+        make_scene(record["task"], record["seed"])
         if skill == "direct"
         else SO101Sim(fps=record["fps"], initial_rad=record["initial_rad"])
     )
@@ -221,6 +271,12 @@ def measured_trace(record, skill):
             from .general_policy import measure
 
             metrics = measure(sim, ordered=record["ordered"])
+        elif record.get("model_kind") == VLA:
+            from .vla_runtime import _result
+
+            task = record["task"]
+            order = record["metrics"].get("requested_order", ())
+            metrics = _result(task.get("behavior", task.get("family")), sim.metrics(), order)["metrics"]
         else:
             metrics = sim.metrics()
         if metrics != record["metrics"]:
@@ -381,7 +437,9 @@ def _legacy_record(generated, adapter):
 def simulate(directory):
     generated = json.loads((directory / "generate.json").read_text())
     adapter = directory / "adapter.safetensors"
-    if generated.get("model_kind") in (SORTING, GENERAL):
+    if generated.get("model_kind") == VLA:
+        record = _vla_record(generated, adapter)
+    elif generated.get("model_kind") in (SORTING, GENERAL):
         record = _tracking_record(generated, adapter)
     elif generated.get("model_kind") in (RESEARCH, GENERATED, MOVEMENT):
         record = _movement_record(generated, adapter)
