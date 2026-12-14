@@ -6,13 +6,13 @@
 
 Keep the 100M diffusion planner and autoregressive layer decoder, with one shared frozen TinyCLIP for images and language. Train each stage to a validation plateau. Require real simulation checks before advancing. Keep beta files and deployment unchanged.
 
-Created the codex/vla-windows-dev branch. Added a pinned private restore command, CUDA support, Windows setup, assigned worker pool, portable broad and later stages, and a verified specialist return. Added docs/windows-vla-handoff.md and docs/windows-start-prompt.md. Saved exact copies of both global instructions in a separate optional private bundle. The Mac continues the four remaining broad behaviors and its own specialist queue.
+Pushed codex/vla-windows-dev and cloned the branch into an empty directory. Checked it with the files restored from the immutable private revision ad30baf8156dc7de6b091864df65ac6d2f9c0190. Both optional global instruction files matched their sources exactly and remained outside public Git. The Mac reservation and automatic receiver are active.
 
-Downloaded and verified all eleven archive checksums and 4,849 files in a separate directory. Confirmed both global files match the source byte for byte. The restored copy reproduced the 12 broad, 130 passing and 89 failed specialist decisions with no missing inputs. Replayed a demonstration and obtained six finite VLA outputs on CPU. Exported, packed and imported four real archived results in isolation. All 158 VLA tests passed on Mac. Windows package versions resolved. Fixed the Unix-only import found by review. Actual Windows and CUDA execution must be checked on the PC.
+The clone reported 12 broad passes, 130 passing and 89 below-threshold specialists, 373 unassigned to a final outcome and the expected evidence hash. The two-camera check and a real two-process spawn check passed. The full original suite passed all 158 tests. In the clone 157 passed and the comparison with separate historic raw demonstration files skipped. Those raw files are unnecessary for the Windows worker. No new errors in the live training processes. Main and the released weights are unchanged.
 
-The 1:08 PM Eastern snapshot has 219 completed decisions, 220 fresh Windows assignments and 153 remaining Mac assignments. The lists are disjoint. A local Mac process checks for the complete Windows return every 30 minutes and validates its evidence before merging. The private archive default branch and beta weights are unchanged. The shared generator has not started.
+The snapshot gives Windows 220 distinct unfinished specialists and leaves 153 to the Mac. The Mac also continues the four open broad behaviors. Actual Windows setup, GPU use and the eventual return from Windows await execution on the PC. Development code is on the new branch only.
 
-Next action — Verify the new Git branch in a clean clone. On the PC, sync global instructions after backup, check CUDA, run one assigned specialist, then start the reserved queue. Keep the Mac and PC tasks separate and never publish the beta.
+Next action — On Windows, follow docs/windows-vla-handoff.md and docs/windows-start-prompt.md. Verify both devices show CUDA, run one assigned specialist to a decision, then finish and return the reserved set. The Mac will recheck private results and wait for all broad policies and specialist outcomes.
 
 - [Inspect sensors and plan the VLA training run](history/2026-12-13_19-33-26-557767-orchestrator-vla-plan.md)
 - [Pause training and document the VLA handoff](history/2026-12-13_19-40-10-832754-orchestrator-vla-handoff.md)
@@ -45,3 +45,4 @@ Next action — Verify the new Git branch in a clean clone. On the PC, sync glob
 - [Check the new dial policy on ten additional layouts](history/2026-12-14_12-55-35-123557-orchestrator-vla-dial-screen.md)
 - [Measure how long each specialist training step takes](history/2026-12-14_13-01-34-807349-orchestrator-vla-specialist-timing.md)
 - [Prepare a verified private Windows training handoff](history/2026-12-14_13-17-17-779404-orchestrator-vla-windows-package.md)
+- [Verify a clean clone against the private Windows snapshot](history/2026-12-14_13-19-54-988137-orchestrator-vla-windows-verified.md)

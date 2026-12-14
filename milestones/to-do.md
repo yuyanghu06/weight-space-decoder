@@ -11,5 +11,4 @@
 - [ ] Hill climb the shared generator in groups, retest all 16 and roll back regressions until gains stall.
 - [ ] Check fixed generated files on unseen language and scenes, out-of-range layouts, camera swaps, text changes and moving objects.
 - [ ] Check generated files, runtime inputs, app integration and fresh layouts.
-
 - [ ] Verify Windows CUDA on the target PC and return the reserved 220 specialist outcomes for the Mac to check.
