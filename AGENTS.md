@@ -7,7 +7,7 @@ Follow the shared coding workflow in your Codex home (`AGENT_WORKFLOW.md`). The 
 Start with [the Windows handoff](docs/windows-vla-handoff.md). The active experiment generates complete vision-language-action policy weights. The shared frozen TinyCLIP encodes both views and language. Every turn the policy predicts the next six joint targets. Keep the approximately 100M-parameter diffusion planner and autoregressive weight decoder. Discuss architecture changes with the user first.
 
 - Simulation only. Give the policy no scene coordinates, preselected controllers, demonstration paths or scripted actions.
-- Respect the two computers’ separate assignments. Stop after returning the Windows results unless explicitly assigned coordination. Preserve the Mac jobs, released beta and deployment.
+- Windows owns all remaining broad and specialist training, generator fitting, hill climbing, evaluation and half-hour reports. The Mac is stopped. Preserve existing Windows results. Use the full handoff and skip the obsolete 220-policy return. Keep the beta and deployment unchanged.
 - Use `.runs/` for all private artifacts. Keep global user instructions, credentials and private training files out of Git. Update the milestone records after meaningful changes.
 
 ## Earlier pilot

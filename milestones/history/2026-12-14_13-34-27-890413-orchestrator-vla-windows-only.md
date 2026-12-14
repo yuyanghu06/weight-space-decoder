@@ -1,0 +1,10 @@
+# Stop Mac training for a full Windows transfer
+
+- Local timestamp / acting role / milestone: 2026-12-14T13:34:27.890413-05:00 / orchestrator / generated VLA
+- Requested scope: Create a complete neural policy from a capability description. The policy reads the current scene and wrist images, system prompt and instruction at every active turn and predicts six joint targets.
+- Starting repository state: Continue tool-use training, then the three sorting behaviors. Continue both specialist jobs and independent simulation checks. Verify the Windows results when they arrive. Require all 16 broad passes and all 592 specialist outcomes before training the generator.
+- Work performed / changed files: Stopped both specialist queues and their workers, the broad run, extra checks, later-stage coordinator and Windows receiver. Paused the Mac reporting schedule. Refreshed milestones/generated-vla/results.md. The user assigned all remaining work to Windows after the original split prompt was pasted.
+- Decisions: Keep the 100M diffusion planner and autoregressive layer decoder, with one shared frozen TinyCLIP for images and language. Train each stage to a validation plateau. Require real simulation checks before advancing. Keep beta files and deployment unchanged.
+- Checks and evidence: All six process groups exited and no Mac training process remained. The verified status shows 12/16 broad passes with 91/120 additional simulation completions. Of 592 specialists, 135 passed, 89 finished below threshold and 368 need a decision. The 135 passing specialists completed 1,132/1,350 extra trials. No generator has been trained.
+- Resulting state / acceptance: The prior 220-setting return is superseded. Five new passes, six new confirmation files, the completed tool attempt and two sorting attempts need to follow Windows. A tool refit was interrupted before convergence. Existing Windows work must stay intact.
+- Remaining work and handoff: Send only missing files to the private dataset. Rehearse the upgrade from the old snapshot, update the branch and give the already-running Windows session replacement instructions for training and monitoring.

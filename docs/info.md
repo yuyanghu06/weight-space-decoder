@@ -1,6 +1,6 @@
 # Documentation
 
-[Windows VLA handoff](windows-vla-handoff.md) covers the private snapshot, native CUDA setup, machine assignments and returning simulation evidence.
+[Windows VLA handoff](windows-vla-handoff.md) covers the private snapshot, native CUDA setup, updating an existing Windows session and finishing all training on the PC.
 
 [Per-turn VLA training](vla-training.md) supersedes the older handoff's encoder and training commands. It describes how a prompt becomes a neural network, what the network sees and how the runs are scored.
 

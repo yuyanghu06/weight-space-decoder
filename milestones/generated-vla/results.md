@@ -1,10 +1,10 @@
 # Individual VLA results
 
-2026-12-14 at 13:08 EST. This is the [Windows handoff](../../docs/windows-vla-handoff.md) snapshot of stage one. The weight generator and hill climbing have no results yet. No release was made.
+2026-12-14 at 13:33 EST. This is the final Mac snapshot for the [full Windows handoff](../../docs/windows-vla-handoff.md). The weight generator and hill climbing have no results yet. No release was made.
 
 Each policy sees the two camera views and the system and task text before each action. The original demonstrations provide the six target joint angles for training. The simulator alone measures success during the physical checks.
 
-All 16 initial broad fits completed their first training run, with zero successes in 80 physical trials. After further training, 12 broad behaviors passed. For the specialists, 219 of 592 settings have a completed first physical screen and 130 have passed on at least one fit. Retries are ongoing.
+All 16 initial broad fits completed their first training run, with zero successes in 80 physical trials. After further training, 12 broad behaviors passed. Among 592 specialists, 135 passed, 89 missed the threshold on all three attempts and 368 are unfinished. There are 225 first attempts with simulation results. One of those settings still needs further checks, leaving 224 final decisions.
 
 The tables with weight hashes cover the passing files only. At least four of five successes on separate validation starts were required for this run. The ten additional starts per file differ from those five. Repeated experiments used the first screen for development. Both sets are validation data. Final held-out comparisons still need a frozen generator.
 
@@ -44,13 +44,15 @@ The overnight expansion brought three more behaviors above the threshold. Pullin
 | Sort three cubes onto pads | 0/5 |
 | Sort items into boxes | 0/5 |
 
-The two-cube sorter placed only the first cube on two tables. On two of the five tool trials the arm lifted the tool by less than 4 mm. These observations come from the simulation records in `.runs/vla/extended/simulation/`. More training is in progress. The scores above are from the overnight run.
+The two-cube sorter placed only the first cube on two tables. On two of the five tool trials the arm lifted the tool by less than 4 mm. These observations come from the simulation records in `.runs/vla/extended/simulation/`. The scores above are from the overnight run.
 
 At 10:03 ET on December 14, five further training comparisons had finished. None increased the number of successful trials. When continuing the four earlier dial, tool and pad sorting files, the starting weights remained the best on recorded movements. Starting those four from scratch produced zero completions each. For pushing, mean absolute joint error fell from 0.01950 to 0.01414 radians after continuation and 0.01349 in the separate fit. Each version still completed 3/5 physical trials and missed different layouts. Box sorting was still running.
 
-The correction runs reused only part of the earlier recordings. A follow-up run is rebuilding the complete earlier set and combining it with correction examples. The first group was pushing. All 1,224 expected recordings were present across training and validation. Continuing the earlier weights gave 2/5. Training a fresh network on the combined recordings reached 4/5, then 7/10 on ten additional starts. Both practice attempts at sorting into boxes scored 0/5.
+The correction runs reused only part of the earlier recordings. The follow-up run combined the earlier recordings with correction examples. The first group was pushing. All 1,224 expected recordings were present across training and validation. Continuing the earlier weights gave 2/5. Training a fresh network on the combined recordings reached 4/5, then 7/10 on ten additional starts. Both practice attempts at sorting into boxes scored 0/5.
 
 The fresh dial rotation fit reached 4/5 after the continued version scored 2/5. The same fresh weights completed only 4/10 additional layouts. The six misses ended between 4.9 and 50.5 degrees from the requested angle. The first screen qualified this file, but it remains unreliable on new tables.
+
+The tool continuation completed 1/5 trials after using the combined data. The next fit stopped before convergence at the Windows transfer and needs to restart.
 
 Still below the screen or undergoing retries — `sort`, `sort_three`, `tool`, `sort_boxes`.
 
@@ -79,6 +81,7 @@ Each specialist gets a new starting variation within its own task setting. These
 | pull-cube-far-right-4cm | `438601995b` | 329 | 323 | 0.0000193 | 0.00295 | 4/5 | 7/10 |
 | pull-cube-far-right-5cm | `0c1bf93d85` | 209 | 179 | 0.0000541 | 0.00476 | 4/5 | 3/10 |
 | pull-cube-inner-right-4cm | `42007e8c86` | 455 | 449 | 0.0000239 | 0.00332 | 5/5 | 8/10 |
+| push-blue-left-29-orange | `1d2fe4a5cf` | 210 | 195 | 0.0000325 | 0.00406 | 5/5 | 10/10 |
 | push-blue-left-29-yellow | `f378c43410` | 132 | 117 | 0.0000794 | 0.00629 | 4/5 | 10/10 |
 | push-red-left-114-orange | `c6caafb483` | 344 | 314 | 0.0000232 | 0.00344 | 4/5 | 10/10 |
 | push-red-left-114-yellow | `32106324aa` | 240 | 225 | 0.0000482 | 0.00515 | 4/5 | 8/10 |
@@ -108,6 +111,7 @@ Each specialist gets a new starting variation within its own task setting. These
 | stack-blue-cube-tall-left | `e84600cd26` | 157 | 153 | 0.0000665 | 0.00581 | 5/5 | 10/10 |
 | stack-blue-cube-tall-right | `aa700df78a` | 322 | 307 | 0.0000322 | 0.00395 | 5/5 | 7/10 |
 | stack-green-cube-short-far-left | `5326ec1c2d` | 313 | 298 | 0.0000395 | 0.00445 | 4/5 | 8/10 |
+| stack-green-cube-tall-far-left | `cd44d2e73e` | 258 | 248 | 0.0000807 | 0.00627 | 5/5 | 9/10 |
 | stack-red-cube-short-far-left | `efa5b0ac4d` | 223 | 208 | 0.0000474 | 0.00500 | 4/5 | 8/10 |
 | stack-red-cube-short-far-right | `db36b796d1` | 293 | 278 | 0.0000318 | 0.00401 | 4/5 | 8/10 |
 | stack-red-cube-short-left | `02eacedb88` | 564 | 560 | 0.0000194 | 0.00313 | 5/5 | 10/10 |
@@ -120,6 +124,7 @@ Each specialist gets a new starting variation within its own task setting. These
 | synth-blue-block-green-target-right-checker | `544b4ffd6e` | 383 | 383 | 0.0000938 | 0.00662 | 5/5 | 10/10 |
 | synth-blue-block-hold-left-checker | `a6cb6086fe` | 190 | 175 | 0.0000898 | 0.00656 | 4/5 | 10/10 |
 | synth-blue-block-red-target-left-plain | `52fba10c9d` | 319 | 308 | 0.0000909 | 0.00673 | 5/5 | 9/10 |
+| synth-blue-block-red-target-right-checker | `32f115ad28` | 190 | 145 | 0.0001607 | 0.00843 | 5/5 | 10/10 |
 | synth-blue-cube-brown-box-right-plain | `c0e6d4ddba` | 211 | 196 | 0.0001283 | 0.00799 | 4/5 | 6/10 |
 | synth-blue-cube-gray-box-left-checker | `8eafa748b9` | 246 | 201 | 0.0000925 | 0.00694 | 5/5 | 10/10 |
 | synth-blue-cube-gray-box-left-plain | `c9fe0fc67f` | 279 | 264 | 0.0000971 | 0.00715 | 4/5 | 9/10 |
@@ -179,19 +184,21 @@ Each specialist gets a new starting variation within its own task setting. These
 | synth-red-cube-brown-box-left-checker | `1ad94b8fd9` | 301 | 294 | 0.0000961 | 0.00674 | 5/5 | 8/10 |
 | synth-red-cube-brown-box-right-plain | `c8e9875c5a` | 368 | 360 | 0.0000622 | 0.00567 | 5/5 | 10/10 |
 | synth-red-cube-hold-left-plain | `8294089221` | 263 | 248 | 0.0000598 | 0.00549 | 4/5 | 10/10 |
-| synth-red-cube-white-bowl-right-checker | `9287fea76e` | 421 | 417 | 0.0000754 | 0.00615 | 5/5 | Pending |
+| synth-red-cube-white-bowl-right-checker | `9287fea76e` | 421 | 417 | 0.0000754 | 0.00615 | 5/5 | 10/10 |
 | synth-red-screwdriver-black-mat-left-checker | `faf5355d0f` | 349 | 338 | 0.0001294 | 0.00777 | 5/5 | 8/10 |
 | synth-red-screwdriver-black-mat-right-checker | `a19dbcfb2a` | 392 | 377 | 0.0000861 | 0.00649 | 5/5 | 10/10 |
 | synth-red-stick-hold-right-checker | `bc6f917ac9` | 428 | 428 | 0.0000587 | 0.00522 | 4/5 | 9/10 |
 | synth-red-toy-hold-left-plain | `7291981fb7` | 156 | 111 | 0.0001332 | 0.00824 | 5/5 | 10/10 |
+| synth-red-toy-hold-right-checker | `db2e9fae54` | 153 | 138 | 0.0001050 | 0.00704 | 5/5 | 9/10 |
 | synth-yellow-block-blue-target-left-plain | `6bfa6b6c52` | 347 | 332 | 0.0000765 | 0.00621 | 4/5 | 9/10 |
 | synth-yellow-cube-brown-box-left-plain | `3513ebaa41` | 359 | 344 | 0.0001183 | 0.00737 | 4/5 | 10/10 |
 | synth-yellow-cube-gray-box-left-checker | `4f4b06aec2` | 346 | 343 | 0.0001047 | 0.00729 | 5/5 | 7/10 |
+| synth-yellow-screwdriver-black-mat-left-checker | `9061e86244` | 210 | 208 | 0.0001926 | 0.00896 | 5/5 | 7/10 |
 | synth-yellow-toy-hold-right-checker | `f1b87d8d9b` | 289 | 279 | 0.0001097 | 0.00690 | 5/5 | 10/10 |
 | synth-yellow-toy-hold-right-plain | `5cc7ae3f56` | 402 | 400 | 0.0000953 | 0.00683 | 5/5 | 10/10 |
 | tool-short-near-left-raised-near-left | `a74548ad07` | 333 | 318 | 0.0000218 | 0.00334 | 4/5 | 6/10 |
 
-Additional checks completed so far gave **1077/1290**.
+Additional checks completed so far gave **1132/1350**.
 
 ## What changed when the instruction changed
 
@@ -236,4 +243,4 @@ The separate request to leave everything in place failed on all five tables. The
 
 - No generated-policy simulation score or numerical weight reconstruction score is available.
 - The desktop scene index matched 16/16 familiar and 16/16 tuning requests in an early check. This only measures which simulator scene the app chooses. It provides no evidence of arm control.
-- [Training and reproduction guide](../../docs/vla-training.md). The original trial files and weight hashes are under `.runs/vla/selected`, `.runs/vla/fit-teachers`, `.runs/vla/archive`, `.runs/vla/two_goals/redirect/`, `.runs/vla/steady`, `.runs/vla/transfer` and `.runs/vla/handoff`. The all-weights language comparison is historical and remains on the Mac.
+- [Training and reproduction guide](../../docs/vla-training.md). The original trial files and weight hashes are under `.runs/vla/selected`, `.runs/vla/fit-teachers`, `.runs/vla/archive`, `.runs/vla/two_goals/redirect/`, `.runs/vla/steady`, `.runs/vla/transfer` and `.runs/vla/resume`.

@@ -11,10 +11,10 @@ from zipfile import ZipFile
 from huggingface_hub import hf_hub_download
 
 REPO = "yuyanghu06/weight-space-decoder-training-archive"
-REVISION = "ad30baf8156dc7de6b091864df65ac6d2f9c0190"
+REVISION = "d178bfda6defd8c349810b6d83f3cbc609c2c023"
 PREFIX = "vla/windows-20261214"
-MANIFEST_SHA256 = "cfd6004c1b238a60c3f12439f7f7e3bcf5171509a97843c340babe92e34a70fd"
-BASE = ("core", "progress", "generator", "selection")
+MANIFEST_SHA256 = "2fc233bd2fbc0b415a125104ca641369cd4f720f8ac137478bc0f657ed21b63f"
+BASE = ("core", "progress", "generator", "selection", "takeover")
 INSTRUCTIONS = "global-instructions"
 
 
@@ -89,7 +89,7 @@ def restore(*, full=False, instructions_only=False, root=Path(".runs")):
         raise SystemExit("Run from the root of the Weight Space Decoder checkout.")
     folder = root / "vla" / "downloads"
     folder.mkdir(parents=True, exist_ok=True)
-    index = _fetch("manifest.json", folder, MANIFEST_SHA256)
+    index = _fetch("coordinator.json", folder, MANIFEST_SHA256)
     groups = json.loads(index.read_text(encoding="utf-8"))
     if instructions_only:
         names = [INSTRUCTIONS]
@@ -115,8 +115,14 @@ def restore(*, full=False, instructions_only=False, root=Path(".runs")):
         snapshot_download(
             ENCODER, revision=TEXT_REVISION, allow_patterns=ENCODER_FILES, token=False
         )
+    else:
+        print(
+            "Run vla_handoff --full on Windows to add broad policies and scene lookup."
+        )
+        return
     print(
-        "Restored the pinned snapshot. Windows assignments are in .runs/vla/handoff/windows.txt."
+        "Full Windows takeover restored. Use .runs/vla/handoff/takeover.txt "
+        "once any earlier specialist queue has exited. Check vla_later --status."
     )
 
 

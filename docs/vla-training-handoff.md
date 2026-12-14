@@ -1,5 +1,7 @@
 # Resume training the generated VLA
 
+**December 14, 2026.** Follow the [full Windows handoff](windows-vla-handoff.md) for the active run. The restart instructions below are historical.
+
 **Resumed December 13.** Use the [current training instructions](vla-training.md) and [milestone](../milestones/milestone.md) for the shared frozen TinyCLIP and continuous camera observations. The rest of this file preserves the earlier handoff. In the shifted benchmark, the screwdriver misses were on wider angles, as recorded in [the detailed results](beta-extrapolation.md).
 
 **Paused December 13, 2026, in the original checkout, HEAD `3de8bd2` plus local changes.** Yuyang stopped the run for a handoff. No training or collection job is running. No new vision-language-action model (VLA), supervised generator or reinforcement checkpoint exists. The released beta is unchanged. Resume from this working directory. A fresh clone will lack the new untracked Python files, local notes and `.runs/` data.

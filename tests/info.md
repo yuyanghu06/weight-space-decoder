@@ -1,6 +1,6 @@
 # Tests
 
-Windows handoff tests cover restoration, device selection, smoke checks, distinct worker IDs, transfer integrity and the checks before generator fitting. Windows and GPU verification still require the target PC. Follow [the handoff](../docs/windows-vla-handoff.md).
+Windows handoff tests cover restoration, device selection, smoke checks, distinct worker IDs, preservation of local Windows progress, extra simulation checks, transfer integrity and the checks before generator fitting. Windows and GPU verification still require the target PC. Follow [the handoff](../docs/windows-vla-handoff.md).
 
 Run `PYTHONPATH=.:.runs/policy-eval-mujoco HF_HUB_OFFLINE=1 .venv/bin/python -m unittest discover -s tests -p "test_vla*.py"` for the [per-turn VLA](../docs/vla-training.md). These checks cover demonstrations, frozen inputs, saved policy tensors, weight generation, rollback decisions and live scoring. Only the separately recorded MuJoCo trials measure trained behavior.
 

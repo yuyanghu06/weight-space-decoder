@@ -1,12 +1,39 @@
-# Resume Weight Space Decoder on Windows
+# Windows owns the full Weight Space Decoder run
 
-The Windows PC trains 220 assigned specialist policies. The Mac keeps training the other specialists and the broad policies. Each machine can continue independently until it is time to combine the results. The PC needs a signed-in desktop session with an NVIDIA graphics driver for camera rendering, Git, 64-bit Python 3.12 with the Windows launcher, and access to the owner's private Hugging Face dataset. Use a short, local NTFS path. The training directory uses hard links and temporary files.
+**December 14, 2026, 1:33 PM Eastern.** This replaces the earlier split between two machines. All Mac training, confirmation, coordination and result collection stopped. Windows owns the rest of Stage 1, training the generator, hill climbing, final evaluation and half-hour reports. Do not run `vla_return upload` or wait for a Mac process. No release or deployment is authorized.
 
-Use the [development branch](https://github.com/yuyanghu06/weight-space-decoder/tree/codex/vla-windows-dev) and the [private December 14 snapshot](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder-training-archive/tree/ad30baf8156dc7de6b091864df65ac6d2f9c0190/vla/windows-20261214). The branch contains code. Training files stay under the ignored `.runs/` directory. The older [handoff](vla-training-handoff.md) describes the original experiment. The commands below apply to this run.
+The [development branch](https://github.com/yuyanghu06/weight-space-decoder/tree/codex/vla-windows-dev) uses the [private full snapshot](https://huggingface.co/datasets/yuyanghu06/weight-space-decoder-training-archive/tree/d178bfda6defd8c349810b6d83f3cbc609c2c023/vla/windows-20261214) at `d178bfda6defd8c349810b6d83f3cbc609c2c023`. The Mac copy stays stopped and available for recovery. The PC does not need the Mac online.
 
-## 1. Clone and retrieve the global instructions
+## 1. If you already started from the first prompt
 
-Run each block in PowerShell from the checkout root. Stop and inspect a failed command. Keep the virtual environment and the checkout when restarting. Clone once into an empty directory.
+Keep this checkout, its `.runs` directory, virtual environment, logs and active training. In PowerShell, inspect the current branch, changes, worker processes and the latest local training logs. Do not reset, clean or overwrite Windows edits.
+
+```powershell
+git status --short --branch
+git remote get-url origin
+Get-CimInstance Win32_Process | Where-Object { $_.Name -like "python*" -and $_.CommandLine -match 'vla_workers|vla_combined|vla_confirm|vla_later|spawn_main' } | Select-Object ProcessId,ParentProcessId,CommandLine
+Get-ChildItem .runs\vla\windows-*.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 4
+```
+
+Use the existing `codex/vla-windows-dev` checkout of `yuyanghu06/weight-space-decoder`. If it still contains the original instructions, update it now.
+
+```powershell
+git fetch origin codex/vla-windows-dev
+if ($LASTEXITCODE) { throw "Fetch failed" }
+git merge --ff-only origin/codex/vla-windows-dev
+if ($LASTEXITCODE) { throw "Preserve Windows edits and reconcile the branch before continuing" }
+git rev-parse HEAD
+```
+
+If local work blocks the update, save it separately and reconcile it with the new branch, retaining both sets of milestone entries. Do not share personal files or credentials. Reread `AGENTS.md`, this guide, [current training](vla-training.md), [milestones](../milestones/milestone.md), [prior datasets](vla-training-handoff.md), [beta findings](general-beta.md) and [range tests](beta-extrapolation.md).
+
+- If the original 220-ID queue is running, let it continue. Cancel any planned upload or automatic exit after the return. Its assignment is separate from the Mac additions. The full restore can run alongside it once the earlier download is done. Do not start a second overlapping queue.
+- Keep a completed global instruction sync. If setup is unfinished, complete just the missing steps in section 2. Never reinstall packages under an active worker.
+- If already set up, proceed directly to section 3. Arrange the local Windows monitoring in section 6 immediately.
+
+## 2. New checkout or unfinished setup only
+
+Use a short local NTFS path, a signed-in Windows desktop, 64-bit Python 3.12, Git and a working NVIDIA driver. Run the clone command only in an empty folder. Skip commands already completed in this checkout.
 
 ```powershell
 git clone --branch codex/vla-windows-dev --single-branch https://github.com/yuyanghu06/weight-space-decoder.git .
@@ -18,10 +45,11 @@ $P = ".\.venv\Scripts\python.exe"
 & .\.venv\Scripts\hf.exe auth whoami
 ```
 
-If necessary, have the owner sign in interactively using `hf auth login` from this environment. Download requires read access and returning the results requires write access to the private dataset. Keep tokens out of prompts, command arguments, logs and Git.
+If necessary, have the owner sign in interactively using `hf auth login` from this environment. Only read access to the private training dataset is required. Keep tokens out of prompts, command arguments, logs and Git.
 
 ```powershell
 & $P -m weight_space_decoder.vla_handoff --instructions-only
+if ($LASTEXITCODE) { throw "Check private archive access" }
 $CodexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME ".codex" }
 $Backup = Join-Path $CodexHome ("backups\wsd-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
 New-Item -ItemType Directory -Path $Backup -Force | Out-Null
@@ -37,13 +65,20 @@ The two source files are exact Mac copies in `.runs/vla/handoff/global/`. The co
 
 Specifically verify **Orchestrating with subagents (2026-12-11)**. The main agent writes a task-specific prompt for each subagent, including the goal, context, allowed files, boundaries, checks and report. Delegate at least one assignment per task when available. Run independent work in parallel, sequence dependent tasks and give each writer exclusive file ownership. The main agent handles further delegation, independent testing and review, integration, fixes and the milestone journal. Apply the synced instructions in the current session immediately. Verify both files by reading them back. Record any Windows-specific differences and the backup path privately.
 
-## 2. Set up and verify the PC
+Use all eight subagents. The lead agent owns the milestone journal. Keep the synced global instructions private.
 
-The target is a Ryzen 7 9850X3D with an RTX 5060 Ti 16 GB. The [setup script](../scripts/setup-vla-windows.ps1) installs the CUDA 13.2 build of PyTorch 2.15.0, MuJoCo 3.17.0 and the [pinned Python dependencies](../scripts/vla-windows-requirements.txt). A recent NVIDIA driver supporting CUDA 13.2 is recommended. Check [NVIDIA driver compatibility](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html) if CUDA fails. No Mac Python environment or Mac binaries are needed.
+Only if the Python environment still needs installation, run the [setup script](../scripts/setup-vla-windows.ps1). It installs the [pinned packages](../scripts/vla-windows-requirements.txt), including the Windows CUDA 13.2 build of PyTorch 2.15 and MuJoCo 3.17. Check [driver compatibility](https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html) if CUDA fails.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-vla-windows.ps1
 if ($LASTEXITCODE) { throw "Setup failed" }
+```
+
+## 3. Restore all training inputs and the final Mac progress
+
+Use the checkout root. Repeat the variable assignments in each new training shell. Keep Hugging Face online during the restore. The full private snapshot needs about 4.5 GB of downloads and 5.1 GB for extracted files. Leave additional space for Python, temporary camera recordings and later training. The machine is an RTX 5060 Ti 16 GB and Ryzen 7 9850X3D.
+
+```powershell
 $P = ".\.venv\Scripts\python.exe"
 $env:PYTHONUTF8 = "1"
 $env:OMP_NUM_THREADS = "1"
@@ -51,67 +86,97 @@ $env:MKL_NUM_THREADS = "1"
 $env:OPENBLAS_NUM_THREADS = "1"
 $env:TOKENIZERS_PARALLELISM = "false"
 $env:WSD_VLA_DEVICE = "cuda"
-& $P -m weight_space_decoder.vla_handoff
-if ($LASTEXITCODE) { throw "Restore failed" }
+nvidia-smi
+& .\.venv\Scripts\hf.exe auth whoami
+& $P -m weight_space_decoder.vla_handoff --full
+if ($LASTEXITCODE) { throw "Check the download or reported file conflict" }
+if (Test-Path .runs\vla\archive\reserved-windows.txt) { throw "The obsolete Mac-only reservation would skip Windows jobs. Inspect and move it outside the archive." }
 & $P -m weight_space_decoder.vla_later --status
+if ($LASTEXITCODE) { throw "Inspect the training reports" }
 & $P -m weight_space_decoder.vla_smoke
-if ($LASTEXITCODE) { throw "Check the GPU, cameras and downloaded files" }
-& $P -m unittest discover -s tests -p "test_vla_device.py"
+if ($LASTEXITCODE) { throw "Check the NVIDIA driver, camera rendering and restored files" }
 ```
 
-The default restore downloads about 800 MB. It verifies the manifest, each archive and each restored file. Rerunning checks existing files and refuses conflicting content. Leave the original projection at `.runs/vla/dense/channels.pt` intact. Keep the environment variables above set in any new training shell.
+The restore checks the signed-in account's access, the pinned file list, archive hashes and every restored file. It adds missing files, leaves other Windows work alone and refuses conflicting bytes. Keep the original `.runs/vla/dense/channels.pt`. If a conflict occurs, inspect and back up both versions before reconciling them. The six broad camera caches are included. MiniLM is downloaded only for measuring desktop scene selection. TinyCLIP is the frozen model shared by generation and control.
 
-The snapshot was taken December 14, 2026 at 1:08 PM Eastern. Before training, expect the following.
+The smoke check should show the NVIDIA GPU, CUDA for camera and policy, two distinct changing views, a successful archived demonstration and six finite predicted targets. This checks setup. Count only unassisted policy trials as actual simulation completions.
 
-- `ready` is false. There are 12 passing broad policies. Tool use, two-pad sorting, three-pad sorting and sorting into boxes are missing. Rotation passed 4/5 screening trials but only 4/10 additional trials.
-- Among 592 specialists, 130 passed and 89 completed all three fits below threshold. Of the 373 remaining, 220 belong to Windows and 153 to the Mac. There are no missing required inputs. The initial evidence SHA-256 is `cdb8dabc1af78d99fe59e3379d319f10b41146340ed9a923613bbe98b6938cb1`. Counts change after training.
-- The smoke check must show the NVIDIA GPU, CUDA for both camera and policy checks, an archived demonstration completing, two changing camera views and six finite joint targets. The replay tests the environment. It is not evidence that a new model controls the robot successfully.
+### Expected starting point
 
-## 3. Train the Windows assignments
+Use `.runs/vla/handoff/takeover.json` as the baseline. `snapshot.json` and the old assignment lists record the earlier 1:08 PM split. The new update adds five verified passes, six follow-up reports, finished sorting attempts and the latest tool-use evidence. It contains no Mac reservation.
 
-The only assigned list is `.runs/vla/handoff/windows.txt`. Its SHA-256 is `9b2235fcb68eb8bdf02b6ec7fa4b644dd5b732db5803bf7bf45cf4b18cc5e553`. The Mac skips these IDs through its separate local reservation. Keep the lists unchanged. Do not launch a second copy of the same queue.
+| Individual policies | Passed | Finished below threshold | Unfinished | Additional simulations on passing files |
+|---|---:|---:|---:|---:|
+| Broad | 12 of 16 | 0 | 4 | 91/120 |
+| Specialists | 135 of 592 | 89 | 368 | 1,132/1,350 |
+
+With no Windows decisions yet, `ready` is false, `supervised` is `not started`, both lists of invalid inputs are empty and `evidence_sha256` is `c416edd9106daf3a88601f3a937f762702393f7695dde565aeb48ce7f5c3b0ab`. If Windows has made progress, the counts and digest can legitimately differ. Verify the extra results and preserve them. Never revert to reproduce these numbers.
+
+## 4. Finish Stage 1 on Windows
+
+Run long commands in persistent processes with separate, timestamped output and error logs under `.runs/vla/`. Record IDs, log locations and exit codes. Check memory and actual completed policies per hour before increasing worker count. Camera rendering, simulation and some evaluation use the CPU. The intended GPU accelerates fitting and image encoding. Do not start duplicate workers.
+
+**Broad policies.** The PC can begin these even while the old specialist queue runs if memory allows. Run one broad job. The four remaining behaviors train separately on their own data.
 
 ```powershell
-$Ids = ".runs/vla/handoff/windows.txt"
-& $P -u -m weight_space_decoder.vla_workers --ids-file $Ids --workers 1 --limit 1
-if ($LASTEXITCODE) { throw "Check the first specialist before scaling up" }
+& $P -u -m weight_space_decoder.vla_combined --groups tool sort sort_three sort_boxes
+if ($LASTEXITCODE) { throw "Inspect the broad training log" }
 & $P -m weight_space_decoder.vla_later --status
 ```
 
-The limit counts policies, never epochs. Confirm one more specialist reached a verified decision and its fit metadata shows CUDA. Each policy receives the original 40 training and 10 validation recordings, then five separate physical trials. A passing policy needs at least four completions. After a missed screen the trainer tries two alternative motion penalties. Each fit stops only after the validation error stops improving through two learning-rate reductions. A setting can finish with three verified failures. Such a setting is excluded from generator targets.
+Tool use completed 1/5 unassisted trials after continuation. Its next fit stopped at epoch 110 before convergence. The command recognizes the completed attempt, reconstructs recordings and restarts the unfinished fit. Two-pad sorting, three-pad sorting and sorting into boxes follow. Check rotation separately in reports because it passed 4/5 screening trials but scored 4/10 on additional layouts.
 
-Run the remaining queue as a persistent process with separate logs. Start with two workers. Increase to four on a later start only if the completed settings per hour improve with sufficient system and GPU memory. Use measured throughput including camera rendering, training and simulation. Monitor workers, logs, free space and the counts in `--status`. The VLA command below resumes verified work and rechecks saved results. A partially trained individual fit may restart from its initialization.
+A successful process exit can still leave failed behaviors. Check `broad_missing`. For misses, inspect unassisted trials, improve the training examples using training layouts only, fit to convergence in a fresh directory and recheck with `vla_validate --teachers FOLDER --groups GROUP`. Collect only qualifying files with `vla_validate --assemble FOLDER --teachers .runs/vla/selected`. Run ten extra starts from 231000 on the same weights. Retain the reviewed box, drawer and screwdriver choices. Repeating a finished failed fit without changing the training data or training settings will not remedy it. Preserve the architecture and acceptance rule.
+
+**Specialists.** The new list contains the original 220 plus the 148 remaining on the Mac at shutdown. Wait for the old worker pool to exit before using this list. Existing successes and completed failures are rechecked and skipped. If the old queue is still running, monitor it while doing the unrelated broad work. Ignore its old return step. If no specialist has yet been verified on this GPU, first run the one-policy check.
 
 ```powershell
+$Ids = ".runs/vla/handoff/takeover.txt"
+& $P -u -m weight_space_decoder.vla_workers --ids-file $Ids --workers 1 --limit 1
+if ($LASTEXITCODE) { throw "Check this policy's fit and simulation evidence" }
+```
+
+The first pending sorter already has a completed Mac fit awaiting simulation. If the first decision reuses it, repeat the one-policy check until a new fit runs and verify its CUDA device and simulation outcome. Then run the remaining queue. No need to finish the original 220 separately if that queue was never started or has exited.
+
+```powershell
+$Ids = ".runs/vla/handoff/takeover.txt"
 $Stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $Proc = Start-Process -FilePath (Resolve-Path $P).Path -WorkingDirectory $PWD.Path -PassThru -ArgumentList @("-u","-m","weight_space_decoder.vla_workers","--ids-file",$Ids,"--workers","2") -RedirectStandardOutput ".runs\vla\windows-$Stamp.log" -RedirectStandardError ".runs\vla\windows-$Stamp.err"
 $Proc.Id
 Get-Content ".runs\vla\windows-$Stamp.log" -Tail 10
 ```
 
-The Mac and Windows both work from the same snapshot. Windows only sees its own new results. A completed Windows run therefore still shows 153 unfinished settings on that copy. Confirm zero errors and no unfinished assigned ID before uploading. Save a brief dated milestone with the actual evidence.
+Each specialist uses its own 40 training and 10 validation recordings. Train until validation stops improving after two learning rate reductions. Test on five separate starts. Four successes qualify the policy. If needed, try two other motion penalties, each to convergence. After three verified failures, retain the evidence and exclude the file from generator training. Resume the same list after any worker errors. A converged fit awaiting simulation is reused. An interrupted fit without a final report may restart.
 
-## 4. Return verified results
-
-Run on Windows with Hugging Face online. The return command rechecks all 220 records and publishes one new archive on the private dataset branch. It sends selected weights and simulation evidence for passing IDs and all three attempts for unsuccessful IDs. It excludes the personal instructions and unrelated work. It refuses a partial set or an existing return. Keep the Windows files until the coordinator confirms receipt.
+Once the workers finish, check the queue summary for errors and unfinished IDs. Run the extra ten-start checks on passing models. This command verifies existing confirmations and only simulates missing ones. It can also be run between batches.
 
 ```powershell
-& $P -m weight_space_decoder.vla_return status
-& $P -m weight_space_decoder.vla_return upload
+& $P -u -m weight_space_decoder.vla_confirm
+if ($LASTEXITCODE) { throw "Check the additional simulation reports" }
+& $P -m weight_space_decoder.vla_later --status
 ```
 
-Report the exact return commit printed by the command. On this run the Mac checks every 30 minutes for a complete return and imports it after verification. Its local log is `.runs/vla/resume/receive-windows.log` and a successful import creates `.runs/vla/handoff/receipt.json`. If that watcher is no longer active, the Mac can read `python -m weight_space_decoder.vla_return status`, then use `python -m weight_space_decoder.vla_return receive --revision RETURN_COMMIT` in the project environment. The importer verifies the reservation, evidence, file digests and local conflicts before adding files. Check local results first if the return was already imported. The Mac runs the separate ten-start confirmations. The existing coordinator waits for all 592 specialist decisions and 16 passing broad policies.
+## 5. Train the generator, hill climb and evaluate on this PC
 
-## 5. Only for an explicit transfer of coordinator duties
+Run one coordinator only after all 16 broad policies pass, all 592 specialists have verified outcomes and the status JSON says `ready` is true. A zero exit code from `--status` alone does not establish readiness. The coordinator exits if blocked and does not wait for missing work.
 
-The Windows specialist job stops after the return. If the owner later transfers the entire run, stop duplicate scheduling on the old coordinator and reconcile all results added since the snapshot. Use `python -m weight_space_decoder.vla_transfer export --ids-file LIST --output FOLDER` and `python -m weight_space_decoder.vla_transfer import --ids-file LIST --input FOLDER` with a reviewed list of completed, missing IDs. Transfer newer broad files with their paired reports and trial hashes. Never overwrite newer local evidence.
+```powershell
+$State = & $P -m weight_space_decoder.vla_later --status | ConvertFrom-Json
+if ($LASTEXITCODE -or -not $State.ready) { throw "Finish missing individual studies and inputs first" }
+& $P -u -m weight_space_decoder.vla_later --device cuda
+if ($LASTEXITCODE) { throw "Inspect the last completed stage and saved evidence before resuming" }
+```
 
-For recovery from the original snapshot, `python -m weight_space_decoder.vla_handoff --full` additionally restores the training camera caches for the six combined studies and fetches the pinned MiniLM files used only to evaluate desktop scene lookup. The Mac's active temporary captures are excluded. The portable command `python -m weight_space_decoder.vla_combined` reconstructs needed recordings, then trains each unfinished behavior separately. The list `.runs/vla/handoff/remaining.txt` covers all unfinished specialists at snapshot time. It is for sole-machine recovery only. It includes the other computer's assignments.
+The coordinator runs the following stages in order.
 
-Only a single coordinator can run `python -m weight_space_decoder.vla_later --device cuda` after `--status` is ready. The current Mac already has a waiting coordinator. See the [training guide](vla-training.md), [measured results](../milestones/generated-vla/results.md), [beta findings](general-beta.md) and [extrapolation study](beta-extrapolation.md).
+1. Train the 100,454,310-parameter generator to convergence. Each epoch uses all 32 varied descriptions per accepted policy in shuffled order. Keep four tuning descriptions and six final descriptions separate per policy. The eight-step diffusion planner feeds the autoregressive layer decoder, which writes all 18 trainable tensors. Keep the best validation result through two learning rate reductions and a final stall. A partial supervised fit cannot resume mid-epoch. Preserve incomplete files separately after diagnosing a failure and restart that fit. Keep successful stages intact.
+2. Hill climb the generator itself in five groups of three plus the final box sorter. Test 12 proposals per group on eight matched training starts per behavior. Reward success and progress. Every failure stays strictly negative. After each group, retest all 16 behaviors on 16 validation starts each. Roll back any lost win or any behavior's drop in mean reward. Recheck full sweeps on 64 starts per behavior against the prior best and supervised generator. Halve changes on stalls. Three consecutive stalled sweeps establish convergence. Resume saved decisions with the same settings.
+3. Freeze one complete policy per prompt and reuse its bytes across layouts. Compare familiar and six unseen descriptions on fresh starts, including 64 per broad behavior and five per eligible specialist. Check shifted ranges, swapped and hidden cameras, changed instructions and mid-run scene changes. Distinguish sensitivity from correct responses. Report actual success counts and trial counts separately from validation loss, weight reconstruction and desktop scene selection. If final tests inform fixes, reserve new unseen prompts and starts for a new final comparison.
 
-- Keep the 100,454,310-parameter generator with its eight-step diffusion planner and autoregressive layer decoder. Train to convergence with 32 varied descriptions per accepted policy, four tuning descriptions and six held-out descriptions. The generator writes all 18 trainable VLA tensors.
-- Keep the shared frozen TinyCLIP image and text model. Every active turn the VLA alone reads scene and wrist views, the configurable system prompt and the task, then predicts six joint targets. Never use simulator coordinates, scripted motion, policy lookup or external action routing for control.
-- Hill climb the generator in five groups of three and one final behavior. Every failure earns a negative reward. Recheck all 16 after each group and roll back regressions. Check larger matched samples before freezing. Reuse each generated file across randomized and out-of-range layouts. Test changes to images, scenes and language. Report simulation outcomes separately from numerical loss, weight errors and scene lookup.
+At each turn the generated VLA alone receives current frozen scene and wrist features plus the configurable system and task text. It predicts six joint targets. Never supply simulator coordinates, scripted trajectories, selected policies or external action routing. Keep all training in simulation. Get the user's approval before changing this architecture or publishing or replacing the beta.
 
-Do not publish a release or replace the deployed beta. Discuss any architecture change with the user first.
+## 6. Monitoring and records
+
+Set up or update one recurring check **in the Windows chat** every 30 minutes. Verify it was scheduled. The Mac monitor is paused. Report even when unchanged, including local time, progress since the last check, active jobs, any stalls, remaining work and the next action. Read local processes, logs, `vla_later --status` and the saved simulation reports. Keep individual and generated results separate. During hill climbing report all-behavior retests and rollbacks. Continue while blocked, diagnose problems and resume through final evaluation. Pause the monitor after reporting final results or when the user asks.
+
+Keep [the journal](../milestones/milestone.md), [to-do list](../milestones/to-do.md), [results](../milestones/generated-vla/results.md) and dated history up to date after meaningful changes. Preserve the [original beta](general-beta.md). No transfer back to the Mac is required.

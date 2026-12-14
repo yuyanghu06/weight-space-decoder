@@ -6,13 +6,13 @@
 
 Keep the 100M diffusion planner and autoregressive layer decoder, with one shared frozen TinyCLIP for images and language. Train each stage to a validation plateau. Require real simulation checks before advancing. Keep beta files and deployment unchanged.
 
-Pushed codex/vla-windows-dev and cloned the branch into an empty directory. Checked it with the files restored from the immutable private revision ad30baf8156dc7de6b091864df65ac6d2f9c0190. Both optional global instruction files matched their sources exactly and remained outside public Git. The Mac reservation and automatic receiver are active.
+Updated AGENTS.md, the Windows handoff, both startup prompts and the active training guide. Added vla_confirm and its tests. The pinned private revision d178bfda6defd8c349810b6d83f3cbc609c2c023 adds 147 files to the previous snapshot, including the remaining list and verified Mac progress. The two private global instruction files still match the originals.
 
-The clone reported 12 broad passes, 130 passing and 89 below-threshold specialists, 373 unassigned to a final outcome and the expected evidence hash. The two-camera check and a real two-process spawn check passed. The full original suite passed all 158 tests. In the clone 157 passed and the comparison with separate historic raw demonstration files skipped. Those raw files are unnecessary for the Windows worker. No new errors in the live training processes. Main and the released weights are unchanged.
+Restored the original four bundles, then added all updates and six camera bundles. The 4,994 training files passed checks and a repeat added zero files. The saved evidence hash, 368 pending IDs, four broad input sets and 135 confirmation files matched in an independent review. The Mac CPU smoke check passed after supplying the local MuJoCo dependency path. All 164 VLA tests passed locally. The restored copy passed 163 and skipped the raw original demonstration comparison. Native Windows and CUDA are unverified.
 
-The snapshot gives Windows 220 distinct unfinished specialists and leaves 153 to the Mac. The Mac also continues the four open broad behaviors. Actual Windows setup, GPU use and the eventual return from Windows await execution on the PC. Development code is on the new branch only.
+Only Windows should train. The Mac jobs and 30-minute monitor are stopped. The Mac snapshot has 12/16 broad passes and 91/120 additional completions. Specialists have 135 passes, 89 below threshold, 368 unfinished and 1,132/1,350 additional completions on passing files. The interrupted tool refit needs restarting. Actual Windows progress might be newer. The generator and hill climb have no results yet.
 
-Next action — On Windows, follow docs/windows-vla-handoff.md and docs/windows-start-prompt.md. Verify both devices show CUDA, run one assigned specialist to a decision, then finish and return the reserved set. The Mac will recheck private results and wait for all broad policies and specialist outcomes.
+Next action — On Windows follow docs/windows-vla-handoff.md in the existing checkout. Verify CUDA, schedule Windows reporting, preserve any active work and finish Stage 1. Start the generator only after all broad passes and all specialist decisions. Continue through hill climbing and frozen evaluation.
 
 - [Inspect sensors and plan the VLA training run](history/2026-12-13_19-33-26-557767-orchestrator-vla-plan.md)
 - [Pause training and document the VLA handoff](history/2026-12-13_19-40-10-832754-orchestrator-vla-handoff.md)
@@ -46,3 +46,6 @@ Next action — On Windows, follow docs/windows-vla-handoff.md and docs/windows-
 - [Measure how long each specialist training step takes](history/2026-12-14_13-01-34-807349-orchestrator-vla-specialist-timing.md)
 - [Prepare a verified private Windows training handoff](history/2026-12-14_13-17-17-779404-orchestrator-vla-windows-package.md)
 - [Verify a clean clone against the private Windows snapshot](history/2026-12-14_13-19-54-988137-orchestrator-vla-windows-verified.md)
+- [Check the Mac training runs and Windows results](history/2026-12-14_13-26-24-369490-orchestrator-vla-specialist-223.md)
+- [Stop Mac training for a full Windows transfer](history/2026-12-14_13-34-27-890413-orchestrator-vla-windows-only.md)
+- [Verify the full Windows takeover and keep existing PC work](history/2026-12-14_13-40-21-164386-orchestrator-vla-windows-takeover.md)

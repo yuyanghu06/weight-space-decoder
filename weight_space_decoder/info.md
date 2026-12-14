@@ -2,7 +2,7 @@
 
 ## Per-turn vision and language research
 
-The [Windows handoff](../docs/windows-vla-handoff.md) uses `vla_handoff` to restore a pinned snapshot. `vla_device` selects training and camera hardware and `vla_smoke` runs a local verification. `vla_workers` schedules assigned specialists. `vla_transfer` verifies local copies and `vla_return` transfers a complete Windows assignment through private storage. `vla_combined` and `vla_later` are coordinator commands for broad policies and the remaining training stages.
+The [Windows handoff](../docs/windows-vla-handoff.md) uses `vla_handoff` to restore a pinned snapshot. `vla_device` selects training and camera hardware and `vla_smoke` runs a local verification. `vla_workers` resumes unfinished specialists from `takeover.txt`. `vla_confirm` verifies ten additional starts per passing specialist. On Windows, `vla_combined` runs the remaining broad fits and `vla_later` coordinates generator training, hill climbing and evaluation. The older split-run commands `vla_transfer` and `vla_return` are unnecessary for this run.
 
 The [training guide](../docs/vla-training.md) covers the isolated run under `.runs/vla/`. The frozen `vla_encoder` handles both cameras and all text. `vla_data`, `vla_boxes`, `vla_contrast`, `vla_recovery`, `vla_rollin` and `vla_cache` prepare aligned training examples only. `vla_language` separates capability requests from live commands. `vla_policy` predicts six absolute joint angles on each call. `vla_train` fits individual policies and `vla_validate` checks them on separate tables.
 
